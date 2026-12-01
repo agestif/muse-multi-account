@@ -44,8 +44,10 @@ object AccountStore {
     }
 
     /**
-     * Ubah nama tampilan akun (dipakai auto-detect dari sesi Muse dan
-     * rename manual). Nama kosong ditolak — nama lama dipertahankan.
+     * Ubah nama tampilan akun (rename manual via long-press kartu akun
+     * di menu utama). Nama kosong ditolak — nama lama dipertahankan.
+     * Nama ini murni label pilihan pengguna; aplikasi tidak menebak
+     * nama dari sesi Muse.
      */
     fun renameAccount(context: Context, slotId: String, newName: String) {
         val clean = sanitize(newName)

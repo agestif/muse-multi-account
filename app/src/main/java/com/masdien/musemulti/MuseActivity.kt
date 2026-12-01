@@ -8,7 +8,6 @@ import android.os.Bundle
 import android.view.Gravity
 import android.view.Menu
 import android.webkit.CookieManager
-import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -27,8 +26,11 @@ import androidx.core.content.ContextCompat
  * sebelum WebView pertama dibuat — jangan panggil
  * WebView.setDataDirectorySuffix() lagi di sini.
  *
- * Tombol "≡ Akun" di pojok kanan atas membuka menu pindah akun
- * tanpa kembali ke menu utama.
+ * Tombol pill nama akun di pojok kanan atas membuka menu pindah akun
+ * tanpa kembali ke menu utama. Nama akun diatur manual oleh pengguna
+ * (saat tambah akun / long-press kartu di menu utama) — aplikasi
+ * tidak menebak nama dari sesi Muse (auto-detect dicabut di v0.8:
+ * terlalu rapuh, struktur halaman muse.ai tidak didokumentasikan).
  */
 open class MuseActivity : AppCompatActivity() {
 
@@ -45,16 +47,7 @@ open class MuseActivity : AppCompatActivity() {
             settings.javaScriptEnabled = true // muse.ai butuh JS
             settings.domStorageEnabled = true
             settings.databaseEnabled = true
-            // Bridge JS -> Kotlin: halaman muse.ai melaporkan nama akun
-            // yang login, supaya label di menu utama cocok dengan nama
-            // agen Muse-nya (bukan cuma nama yang diketik pas nambah).
-            addJavascriptInterface(MuseBridge(), "MuseBridge")
-            webViewClient = object : WebViewClient() {
-                override fun onPageFinished(view: WebView, url: String) {
-                    super.onPageFinished(view, url)
-                    view.evaluateJavascript(PROBE_JS, null)
-                }
-            }
+            webViewClient = WebViewClient() // tautan tetap di dalam app
             webChromeClient = WebChromeClient()
             loadUrl("https://muse.ai")
         }
@@ -112,7 +105,7 @@ open class MuseActivity : AppCompatActivity() {
             finish()
             return
         }
-        // Nama akun bisa berubah (auto-detect dari sesi) — segarkan
+        // Nama akun bisa berubah (rename manual) — segarkan
         // label tombol switch setiap kali sesi ini dibuka lagi.
         if (::switchButton.isInitialized) {
             val currentName = AccountStore.load(this)
@@ -145,31 +138,6 @@ open class MuseActivity : AppCompatActivity() {
             webView.destroy()
         }
         super.onDestroy()
-    }
-
-    /**
-     * Dipanggil halaman muse.ai kalau nama akun yang login ketemu.
-     * Jalan di thread WebView (bukan UI) — cuma tulis SharedPreferences,
-     * jadi aman. Label tombol/menu ikut ke-refresh lewat onResume.
-     */
-    private inner class MuseBridge {
-        @JavascriptInterface
-        fun onAccountName(name: String) {
-            try {
-                val clean = name.trim().take(60)
-                if (clean.isEmpty()) return
-                val mySlotId = AccountRegistry.slots
-                    .firstOrNull { it.activity == this@MuseActivity::class.java }?.id
-                    ?: return
-                val old = AccountStore.load(this@MuseActivity)
-                    .firstOrNull { it.first == mySlotId }?.second
-                if (old != clean) {
-                    AccountStore.renameAccount(this@MuseActivity, mySlotId, clean)
-                }
-            } catch (_: Exception) {
-                // Abaikan — nama ketikan tetap dipakai kalau deteksi gagal.
-            }
-        }
     }
 
     private fun showSwitchMenu() {
@@ -214,68 +182,6 @@ open class MuseActivity : AppCompatActivity() {
     companion object {
         private const val MENU_MAIN = 1001
         private const val MENU_ADD = 1002
-
-        /**
-         * Probe nama akun di halaman muse.ai (best effort — struktur
-         * halaman tidak didokumentasikan, jadi dicoba beberapa sumber:
-         * data __NEXT_DATA__, localStorage user/profile/account, lalu
-         * tombol profil di DOM). Dipoll tiap 1,5 dtk, maks 10x, supaya
-         * sempat kebaca setelah redirect login. Kalau tidak ketemu,
-         * nama ketikan tetap dipakai; rename manual tersedia lewat
-         * long-press kartu akun di menu utama.
-         */
-        private const val PROBE_JS = """
-            (function() {
-              if (window.__museNameProbe) return;
-              window.__museNameProbe = true;
-              function deepFind(obj, depth) {
-                if (!obj || typeof obj !== 'object' || depth > 6) return null;
-                if (typeof obj.displayName === 'string' && obj.displayName.trim()) return obj.displayName.trim();
-                if (typeof obj.name === 'string' && obj.name.trim() && (obj.email || obj.id || obj.userId || obj.uuid)) return obj.name.trim();
-                for (var k in obj) {
-                  try { var v = deepFind(obj[k], depth + 1); if (v) return v; } catch (e) {}
-                }
-                return null;
-              }
-              function findName() {
-                try {
-                  var nd = document.getElementById('__NEXT_DATA__');
-                  if (nd && nd.textContent) {
-                    var n = deepFind(JSON.parse(nd.textContent), 0);
-                    if (n) return n;
-                  }
-                } catch (e) {}
-                try {
-                  for (var i = 0; i < localStorage.length; i++) {
-                    var key = localStorage.key(i);
-                    if (!/user|profile|account/i.test(key)) continue;
-                    try {
-                      var n2 = deepFind(JSON.parse(localStorage.getItem(key)), 0);
-                      if (n2) return n2;
-                    } catch (e2) {}
-                  }
-                } catch (e3) {}
-                var sels = ['button[aria-label*="rofil"]', '[aria-label*="ccount"]', 'header button[aria-label]', '[data-testid*="profile"]', '[data-testid*="account"]', '[data-testid*="user"]'];
-                for (var s = 0; s < sels.length; s++) {
-                  try {
-                    var el = document.querySelector(sels[s]);
-                    if (el) {
-                      var t = (el.getAttribute('aria-label') || el.textContent || '').trim();
-                      if (t && t.length > 0 && t.length < 60) return t;
-                    }
-                  } catch (e4) {}
-                }
-                return null;
-              }
-              var tries = 0;
-              var timer = setInterval(function() {
-                tries++;
-                var n = findName();
-                if (n) { clearInterval(timer); try { MuseBridge.onAccountName(n); } catch (e) {} }
-                else if (tries >= 10) { clearInterval(timer); }
-              }, 1500);
-            })();
-        """
     }
 }
 

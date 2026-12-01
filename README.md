@@ -13,9 +13,9 @@ tidak hilang; slot 4–10 untuk akun baru. **v0.4: tombol switch pindah
 ke pojok kanan atas. v0.5: menu utama dipercantik (kartu + avatar
 huruf) dan tombol switch jadi pill berisi nama akun. v0.6: akun bisa
 dihapus dari menu utama (tombol ×, sesi ikut terhapus). v0.7: daftar
-kosong tidak seed ulang, dan nama akun auto-detect dari sesi Muse
-yang login (cadangan: long-press kartu → ubah nama).** Batas 10 slot
-itu bawaan Android: proses baru tidak bisa dibuat sambil jalan, jadi
+kosong tidak seed ulang. v0.8: auto-detect nama dicabut — nama profil
+sepenuhnya custom/manual (saat tambah akun / long-press kartu), tanpa
+tebak-tebakan dari sesi.** Batas 10 slot itu bawaan Android: proses baru tidak bisa dibuat sambil jalan, jadi
 slot harus dideklarasikan di Manifest — kalau butuh lebih, tambah slot
 di `AccountRegistry.kt` + Manifest + satu subclass di `MuseActivity.kt`.
 
@@ -46,7 +46,7 @@ Proses utama (launcher) tidak pernah membuat WebView.
 | `app/src/main/java/.../AccountRegistry.kt` | Daftar 10 slot akun (id, nama default, class activity) |
 | `app/src/main/java/.../AccountStore.kt` | Daftar akun aktif di SharedPreferences + tambah / hapus / rename akun |
 | `app/src/main/java/.../MainActivity.kt` | Menu utama: kartu akun + avatar huruf + tambah, hapus & rename akun |
-| `app/src/main/java/.../MuseActivity.kt` | Base WebView muse.ai + tombol pill "Nama ▾" + auto-detect nama akun + 10 subclass akun |
+| `app/src/main/java/.../MuseActivity.kt` | Base WebView muse.ai + tombol pill "Nama ▾" + 10 subclass akun |
 | `.github/workflows/build-apk.yml` | Build APK debug di GitHub Actions |
 
 ## Build
@@ -80,10 +80,13 @@ PublicChat (keystore di GitHub Secrets).
 - **v0.7 (1 Des):** `AccountStore.load()` seed ulang 3 akun lama setiap
   kali daftar tersimpan kosong — jadi akun yang sudah dihapus balik
   lagi. Sekarang seed hanya sekali (saat key belum pernah ditulis);
-  daftar kosong tetap kosong. Nama akun juga auto-detect dari sesi
-  Muse yang login (JS bridge `MuseBridge.onAccountName`, probe
-  `__NEXT_DATA__` / localStorage / tombol profil, best effort);
-  cadangan rename manual lewat long-press kartu akun.
+  daftar kosong tetap kosong.
+- **v0.8 (1 Des):** auto-detect nama akun dari sesi Muse (JS bridge
+  `MuseBridge` + probe halaman) **dicabut** atas permintaan user —
+  terlalu rapuh, struktur halaman muse.ai tidak didokumentasikan.
+  Nama profil sepenuhnya custom/manual: diisi saat tambah akun,
+  diubah lewat long-press kartu akun di menu utama. Tidak ada lagi
+  kode JS bridge di aplikasi.
 
 ## Batasan (jujur)
 

@@ -148,8 +148,8 @@ class MainActivity : AppCompatActivity() {
                 isFocusable = true
                 setPadding(dp(16), dp(14), dp(16), dp(14))
                 setOnClickListener { openAccount(slot.activity) }
-                // Long-press: ubah nama — cadangan kalau auto-detect
-                // dari sesi Muse tidak menemukan nama akunnya.
+                // Long-press: ubah nama profil (nama bebas, sesuai
+                // keinginan sendiri — aplikasi tidak menebak nama).
                 setOnLongClickListener { showRenameDialog(slotId, name); true }
             }
             if (rippleOut.resourceId != 0) {
@@ -246,11 +246,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun showAddDialog() {
         val input = EditText(this).apply {
-            hint = "Nama akun, mis. Akun Kerja"
+            hint = "Nama profil, mis. Dhy"
         }
         AlertDialog.Builder(this)
             .setTitle("Tambah akun Muse")
-            .setMessage("Akun baru dapat slot proses sendiri, loginnya tidak akan menimpa akun lain.")
+            .setMessage("Nama profil bebas, sesuai keinginan sendiri. Akun baru dapat slot proses sendiri, loginnya tidak akan menimpa akun lain.")
             .setView(input)
             .setPositiveButton("Tambah & buka") { _, _ ->
                 val name = input.text.toString().trim()
