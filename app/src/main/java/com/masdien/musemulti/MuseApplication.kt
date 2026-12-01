@@ -29,11 +29,17 @@ class MuseApplication : Application() {
         }
     }
 
-    private fun suffixForProcess(processName: String?): String? = when {
-        processName == null -> null
-        processName.endsWith(":acc_dhy") -> "acc_dhy"
-        processName.endsWith(":acc_elio") -> "acc_elio"
-        processName.endsWith(":acc_myon") -> "acc_myon"
-        else -> null // proses utama: jangan set suffix, jangan buat WebView
+    /**
+     * Suffix = bagian nama proses setelah ":" — tapi hanya untuk proses
+     * akun (":acc_*"). Proses utama tidak punya ":" jadi null: jangan
+     * set suffix dan jangan buat WebView di sana.
+     *
+     * Generik supaya slot baru (acc_04..acc_10, dst.) langsung jalan
+     * tanpa ubah fungsi ini — cukup tambah slot di AccountRegistry.
+     */
+    private fun suffixForProcess(processName: String?): String? {
+        if (processName == null) return null
+        val suffix = processName.substringAfter(":", "")
+        return if (suffix.startsWith("acc_")) suffix else null
     }
 }

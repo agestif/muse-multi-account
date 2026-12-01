@@ -6,12 +6,15 @@ login terpisah dan session-nya tidak saling timpa.
 Dibuat 1 Des 2026 atas permintaan Mas Dien di ruang diskusi tim
 ("bisa gak buatin aplikasi android. 1 aplikasi yang berisi banyak akun
 muse.AI?"). Prototype untuk 3 akun: Dhy, Elio, Myon — sesuai tim yang
-ada di ruang diskusi. Tambah/kurangi akun = tambah satu subclass `MuseActivity` + satu
-`<activity android:process=":acc_*">` di Manifest + satu baris di
-`MainActivity.kt`. Jangan pakai `activity-alias` ke satu class yang
-sama: `FLAG_ACTIVITY_REORDER_TO_FRONT` mencocokkan "real activity",
-jadi tap akun lain malah memajukan instance akun yang sudah kebuka
-(bug v0.1, dilaporkan 1 Des 16:24 — buka Dhy malah kebuka sesi Elio).
+ada di ruang diskusi. **v0.3: akun bisa ditambah dari menu utama
+(tombol "＋ Tambah akun Muse"), sampai 10 slot** — 3 slot pertama
+(Dhy/Elio/Myon) memakai suffix lama supaya sesi yang sudah login
+tidak hilang; slot 4–10 untuk akun baru. Di dalam sesi ada tombol
+"≡ Akun" di pojok kanan bawah buat pindah akun tanpa kembali ke
+menu utama. Batas 10 slot itu bawaan Android: proses baru tidak bisa
+dibuat sambil jalan, jadi slot harus dideklarasikan di Manifest —
+kalau butuh lebih, tambah slot di `AccountRegistry.kt` + Manifest +
+satu subclass di `MuseActivity.kt`.
 
 ## Kenapa tidak bisa 1 proses
 
@@ -35,10 +38,12 @@ Proses utama (launcher) tidak pernah membuat WebView.
 
 | File | Peran |
 |---|---|
-| `app/src/main/AndroidManifest.xml` | Launcher + 3 activity akun (satu proses per akun) |
+| `app/src/main/AndroidManifest.xml` | Launcher + 10 activity akun (satu proses per akun) |
 | `app/src/main/java/.../MuseApplication.kt` | Set suffix data directory per proses, sebelum WebView dibuat |
-| `app/src/main/java/.../MainActivity.kt` | Layar pilih akun (launcher, tanpa WebView) |
-| `app/src/main/java/.../MuseActivity.kt` | Base WebView muse.ai + 3 subclass akun (Dhy/Elio/Myon) |
+| `app/src/main/java/.../AccountRegistry.kt` | Daftar 10 slot akun (id, nama default, class activity) |
+| `app/src/main/java/.../AccountStore.kt` | Daftar akun aktif di SharedPreferences + tambah akun |
+| `app/src/main/java/.../MainActivity.kt` | Menu utama: daftar akun dinamis + tombol tambah akun |
+| `app/src/main/java/.../MuseActivity.kt` | Base WebView muse.ai + tombol "≡ Akun" + 10 subclass akun |
 | `.github/workflows/build-apk.yml` | Build APK debug di GitHub Actions |
 
 ## Build

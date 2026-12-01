@@ -44,6 +44,48 @@
             android:exported="false"
             android:process=":acc_myon" />
 
+        <activity
+            android:name=".MuseAcc04Activity"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:exported="false"
+            android:process=":acc_04" />
+
+        <activity
+            android:name=".MuseAcc05Activity"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:exported="false"
+            android:process=":acc_05" />
+
+        <activity
+            android:name=".MuseAcc06Activity"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:exported="false"
+            android:process=":acc_06" />
+
+        <activity
+            android:name=".MuseAcc07Activity"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:exported="false"
+            android:process=":acc_07" />
+
+        <activity
+            android:name=".MuseAcc08Activity"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:exported="false"
+            android:process=":acc_08" />
+
+        <activity
+            android:name=".MuseAcc09Activity"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:exported="false"
+            android:process=":acc_09" />
+
+        <activity
+            android:name=".MuseAcc10Activity"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:exported="false"
+            android:process=":acc_10" />
+
     </application>
 
 </manifest>
