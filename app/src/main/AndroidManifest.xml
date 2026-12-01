@@ -2,6 +2,12 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Download ke folder Downloads publik. Di Android 10+ (API 29+)
+         DownloadManager tidak butuh izin ini; hanya Android 9 (API 28,
+         minSdk aplikasi ini) yang minta izin runtime. -->
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28" />
 
     <application
         android:name=".MuseApplication"

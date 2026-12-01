@@ -7,7 +7,9 @@ Dibuat 1 Des 2026 atas permintaan Mas Dien di ruang diskusi tim
 ("bisa gak buatin aplikasi android. 1 aplikasi yang berisi banyak akun
 muse.AI?"). **v0.9: tidak ada lagi akun bawaan — menu utama mulai
 benar-benar kosong; semua akun ditambah manual dari tombol
-"＋ Tambah akun Muse", sampai 10 slot.** 3 slot pertama (Dhy/Elio/
+"＋ Tambah akun Muse", sampai 10 slot. v0.10: file yang di-download
+dari Muse tersimpan di folder Downloads Android** (DownloadManager,
+pakai cookie sesi akun yang sedang dibuka). 3 slot pertama (Dhy/Elio/
 Myon) memakai suffix lama supaya sesi yang sudah login tidak hilang;
 slot 4–10 untuk akun baru. **v0.4: tombol switch pindah ke pojok
 kanan atas. v0.5: menu utama dipercantik (kartu + avatar huruf) dan
@@ -93,6 +95,12 @@ PublicChat (keystore di GitHub Secrets).
   yang belum pernah diubah, daftar + sesi login ketiganya ikut
   dihapus (flag `seed_cleared_v09`, tidak jalan dua kali). Akun yang
   sempat di-rename atau ditambah manual tidak kena.
+- **v0.10 (1 Des):** fitur download — tap link download di muse.ai
+  menyimpan file ke folder Downloads Android via DownloadManager
+  (notifikasi saat selesai, cookie sesi akun yang sedang dibuka ikut
+  dikirim supaya file yang butuh login tetap ter-download). Izin
+  tulis hanya diminta di Android 9; Android 10+ tidak butuh.
+  Batasan: link `blob:` / `data:` tidak didukung DownloadManager.
 
 ## Batasan (jujur)
 

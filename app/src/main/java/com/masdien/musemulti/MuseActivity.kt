@@ -1,20 +1,29 @@
 package com.masdien.musemulti
 
 import android.annotation.SuppressLint
+import android.app.DownloadManager
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.view.Gravity
 import android.view.Menu
 import android.webkit.CookieManager
+import android.webkit.URLUtil
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.PopupMenu
+import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 
 /**
@@ -31,11 +40,19 @@ import androidx.core.content.ContextCompat
  * (saat tambah akun / long-press kartu di menu utama) — aplikasi
  * tidak menebak nama dari sesi Muse (auto-detect dicabut di v0.8:
  * terlalu rapuh, struktur halaman muse.ai tidak didokumentasikan).
+ *
+ * Download: WebView bawaan tidak menangani download sendiri, jadi
+ * DownloadListener meneruskan file ke DownloadManager Android —
+ * tersimpan di folder Downloads publik, memakai cookie sesi akun
+ * yang sedang dibuka (tiap proses punya CookieManager sendiri).
  */
 open class MuseActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
     private lateinit var switchButton: Button
+
+    /** Download yang tertunda karena menunggu izin tulis (Android 9 saja). */
+    private var pendingDownload: DownloadRequest? = null
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
@@ -49,6 +66,11 @@ open class MuseActivity : AppCompatActivity() {
             settings.databaseEnabled = true
             webViewClient = WebViewClient() // tautan tetap di dalam app
             webChromeClient = WebChromeClient()
+            // Tanpa listener ini, tap link download di WebView tidak
+            // menghasilkan apa-apa — file tidak ke mana-mana.
+            setDownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
+                onDownloadRequested(url, userAgent, contentDisposition, mimetype)
+            }
             loadUrl("https://muse.ai")
         }
 
@@ -140,6 +162,98 @@ open class MuseActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQUEST_WRITE_STORAGE) {
+            val req = pendingDownload
+            pendingDownload = null
+            if (grantResults.isNotEmpty() &&
+                grantResults[0] == PackageManager.PERMISSION_GRANTED && req != null
+            ) {
+                startDownload(req.url, req.userAgent, req.contentDisposition, req.mimetype)
+            } else {
+                Toast.makeText(
+                    this,
+                    "Izin penyimpanan ditolak — download dibatalkan",
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+        }
+    }
+
+    private fun onDownloadRequested(
+        url: String,
+        userAgent: String,
+        contentDisposition: String,
+        mimetype: String,
+    ) {
+        // DownloadManager hanya bisa URL http/https biasa. Link blob:
+        // atau data: (sebagian file hasil generate di web) tidak bisa
+        // diunduh lewat jalur ini.
+        if (!URLUtil.isNetworkUrl(url)) {
+            Toast.makeText(
+                this,
+                "File ini tidak bisa di-download dari aplikasi",
+                Toast.LENGTH_SHORT,
+            ).show()
+            return
+        }
+        // Android 9 (API 28) masih butuh izin tulis untuk folder publik;
+        // Android 10+ tidak butuh.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
+            ContextCompat.checkSelfPermission(
+                this,
+                android.Manifest.permission.WRITE_EXTERNAL_STORAGE,
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            pendingDownload = DownloadRequest(url, userAgent, contentDisposition, mimetype)
+            ActivityCompat.requestPermissions(
+                this,
+                arrayOf(android.Manifest.permission.WRITE_EXTERNAL_STORAGE),
+                REQUEST_WRITE_STORAGE,
+            )
+            return
+        }
+        startDownload(url, userAgent, contentDisposition, mimetype)
+    }
+
+    private fun startDownload(
+        url: String,
+        userAgent: String,
+        contentDisposition: String,
+        mimetype: String,
+    ) {
+        try {
+            val filename = URLUtil.guessFileName(url, contentDisposition, mimetype)
+            val request = DownloadManager.Request(Uri.parse(url)).apply {
+                setMimeType(mimetype)
+                addRequestHeader("User-Agent", userAgent)
+                // Cookie sesi akun yang sedang dibuka — penting supaya
+                // file yang butuh login tetap bisa diunduh.
+                CookieManager.getInstance().getCookie(url)?.let {
+                    addRequestHeader("Cookie", it)
+                }
+                setTitle(filename)
+                setDescription("Download dari Muse")
+                setNotificationVisibility(
+                    DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED,
+                )
+                setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, filename)
+                setAllowedOverMetered(true)
+                setAllowedOverRoaming(true)
+            }
+            val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+            dm.enqueue(request)
+            Toast.makeText(this, "Download dimulai: $filename", Toast.LENGTH_SHORT).show()
+        } catch (_: Exception) {
+            Toast.makeText(this, "Download gagal dimulai", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     private fun showSwitchMenu() {
         val popup = PopupMenu(this, switchButton)
         val accounts = AccountStore.load(this)
@@ -182,7 +296,16 @@ open class MuseActivity : AppCompatActivity() {
     companion object {
         private const val MENU_MAIN = 1001
         private const val MENU_ADD = 1002
+        private const val REQUEST_WRITE_STORAGE = 2001
     }
+
+    /** Satu permintaan download yang menunggu izin tulis (Android 9 saja). */
+    private data class DownloadRequest(
+        val url: String,
+        val userAgent: String,
+        val contentDisposition: String,
+        val mimetype: String,
+    )
 }
 
 // Satu subclass per akun — WAJIB beda class, bukan activity-alias.
