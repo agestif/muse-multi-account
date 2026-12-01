@@ -1,0 +1,14 @@
+# Android / Gradle
+*.iml
+.gradle/
+local.properties
+/build/
+app/build/
+*.apk
+*.aab
+# Signing (never commit)
+/*.jks
+/*.keystore
+# IDE
+.idea/
+*.DS_Store

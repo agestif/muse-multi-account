@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <application
+        android:name=".MuseApplication"
+        android:allowBackup="true"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.MuseMultiAccount">
+
+        <!-- Launcher: proses utama. TIDAK BOLEH membuat WebView. -->
+        <activity
+            android:name=".MainActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- Satu WebView per proses. Dijalankan lewat alias di bawah. -->
+        <activity
+            android:name=".MuseActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:exported="false" />
+
+        <!-- Satu alias = satu akun = satu proses + satu data directory. -->
+        <activity-alias
+            android:name=".MuseDhy"
+            android:exported="false"
+            android:process=":acc_dhy"
+            android:targetActivity=".MuseActivity" />
+
+        <activity-alias
+            android:name=".MuseElio"
+            android:exported="false"
+            android:process=":acc_elio"
+            android:targetActivity=".MuseActivity" />
+
+        <activity-alias
+            android:name=".MuseMyon"
+            android:exported="false"
+            android:process=":acc_myon"
+            android:targetActivity=".MuseActivity" />
+
+    </application>
+
+</manifest>
