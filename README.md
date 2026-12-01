@@ -13,7 +13,9 @@ pakai cookie sesi akun yang sedang dibuka). **v0.11: Enter di keyboard
 mengirim pesan (Shift+Enter tetap newline), tombol + di chat bisa
 attach file, DAN build sudah ditandatangani keystore tetap — update
 tidak lagi reset sesi. v0.12: tombol switch akun bisa di-drag ke mana
-saja di layar (tap tetap buka menu, posisi tersimpan).** 3 slot pertama (Dhy/Elio/Myon) memakai suffix lama supaya sesi yang sudah login tidak hilang;
+saja di layar (tap tetap buka menu, posisi tersimpan). v0.13: download
+file APAPUN — link blob: (lampiran chat) + data: ikut bisa, lewat
+JS bridge ke folder Downloads.** 3 slot pertama (Dhy/Elio/Myon) memakai suffix lama supaya sesi yang sudah login tidak hilang;
 slot 4–10 untuk akun baru. **v0.4: tombol switch pindah ke pojok
 kanan atas. v0.5: menu utama dipercantik (kartu + avatar huruf) dan
 tombol switch jadi pill berisi nama akun. v0.6: akun bisa dihapus dari
@@ -129,6 +131,17 @@ PublicChat (keystore di GitHub Secrets).
   SharedPreferences sebagai fraksi ukuran layar (tetap proporsional
   walau HP diputar). Sudah termasuk semua isi v0.11 (Enter kirim
   pesan + attach file + signing tetap); v0.11 tidak dikirim terpisah.
+- **v0.13 (1 Des):** download file APAPUN. Penyebab v0.12 tidak bisa
+  di-download dari dalam aplikasi: lampiran chat disajikan sebagai
+  link `blob:` dan DownloadManager tidak bisa mengambil blob: —
+  v0.10 cuma menampilkan toast "tidak bisa di-download". Sekarang
+  ada JS bridge `MuseDownloadBridge`: klik link blob: ditangkap,
+  isinya diambil lewat fetch lalu dikirim sebagai base64 dan disimpan
+  ke folder Downloads (MediaStore Android 10+, file langsung di
+  Android 9). Link `data:` juga disimpan langsung; link http/https
+  biasa tetap lewat DownloadManager. Batasan: isi lewat bridge
+  (base64) — file yang sangat besar bisa lambat; blob: yang sudah
+  dicabut halamannya sebelum fetch jalan juga gagal.
 
 ## Batasan (jujur)
 

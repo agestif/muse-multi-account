@@ -2,6 +2,7 @@ package com.masdien.musemulti
 
 import android.annotation.SuppressLint
 import android.app.DownloadManager
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -12,12 +13,15 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.provider.MediaStore
+import android.util.Base64
 import android.view.Gravity
 import android.view.Menu
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
 import android.webkit.URLUtil
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -30,6 +34,7 @@ import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import java.io.File
 import kotlin.math.abs
 
 /**
@@ -92,6 +97,9 @@ open class MuseActivity : AppCompatActivity() {
                     // di document jadi tetap jalan walau muse.ai pindah
                     // halaman ala SPA.
                     view.evaluateJavascript(ENTER_SEND_JS, null)
+                    // Penangkap klik link download blob: + pengirim isi
+                    // file ke aplikasi (lihat DOWNLOAD_BRIDGE_JS).
+                    view.evaluateJavascript(DOWNLOAD_BRIDGE_JS, null)
                 }
             }
             webChromeClient = object : WebChromeClient() {
@@ -127,6 +135,10 @@ open class MuseActivity : AppCompatActivity() {
             setDownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
                 onDownloadRequested(url, userAgent, contentDisposition, mimetype)
             }
+            // Bridge untuk download blob:/data: — DownloadManager tidak
+            // bisa mengambil URL seperti itu, jadi isi file dikirim
+            // lewat sini sebagai base64 lalu disimpan ke Downloads.
+            addJavascriptInterface(DownloadBridge(), "MuseDownloadBridge")
             loadUrl("https://muse.ai")
         }
 
@@ -343,9 +355,46 @@ open class MuseActivity : AppCompatActivity() {
         contentDisposition: String,
         mimetype: String,
     ) {
-        // DownloadManager hanya bisa URL http/https biasa. Link blob:
-        // atau data: (sebagian file hasil generate di web) tidak bisa
-        // diunduh lewat jalur ini.
+        // blob: — DownloadManager tidak bisa mengambilnya; isi file
+        // masih hidup di halaman, jadi ambil lewat JS lalu kirim ke
+        // aplikasi lewat bridge. Nama file diambil dari anchor yang
+        // terakhir diklik (kalau ada).
+        if (url.startsWith("blob:")) {
+            val safeUrl = url.replace("\\", "\\\\").replace("'", "\\'")
+            webView.evaluateJavascript(
+                "(function(){var a=window.__lastAnchor;" +
+                    "var n=(a&&a.href==='$safeUrl'&&a.download)?a.download:'download';" +
+                    "window.__museFetchAndSend('$safeUrl',n);})();",
+                null,
+            )
+            return
+        }
+        // data: — isinya sudah ada di URL-nya (base64), simpan langsung.
+        if (url.startsWith("data:")) {
+            val comma = url.indexOf(',')
+            if (comma > 0) {
+                val meta = url.substring(5, comma)
+                val mime = meta.substringBefore(';').ifEmpty { "application/octet-stream" }
+                val bytes = try {
+                    Base64.decode(url.substring(comma + 1), Base64.DEFAULT)
+                } catch (_: Exception) {
+                    null
+                }
+                if (bytes != null) {
+                    val name = sanitizeFilename("download", mime)
+                    val ok = saveBytesToDownloads(bytes, name, mime)
+                    Toast.makeText(
+                        this,
+                        if (ok) "Download selesai: $name" else "Download gagal",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                } else {
+                    Toast.makeText(this, "Download gagal", Toast.LENGTH_SHORT).show()
+                }
+            }
+            return
+        }
+        // DownloadManager hanya bisa URL http/https biasa.
         if (!URLUtil.isNetworkUrl(url)) {
             Toast.makeText(
                 this,
@@ -404,6 +453,98 @@ open class MuseActivity : AppCompatActivity() {
         } catch (_: Exception) {
             Toast.makeText(this, "Download gagal dimulai", Toast.LENGTH_SHORT).show()
         }
+    }
+
+    /**
+     * Dipanggil halaman web lewat JavascriptInterface "MuseDownloadBridge".
+     * Berjalan di thread background (bukan UI) — Toast harus lewat
+     * runOnUiThread. Dipakai untuk file blob: yang tidak bisa
+     * diambil DownloadManager: halaman mengirim isinya sebagai base64.
+     */
+    private inner class DownloadBridge {
+        @JavascriptInterface
+        fun onFileData(base64: String, filename: String, mimeType: String) {
+            try {
+                val bytes = Base64.decode(base64, Base64.DEFAULT)
+                val name = sanitizeFilename(filename, mimeType)
+                val ok = saveBytesToDownloads(bytes, name, mimeType)
+                runOnUiThread {
+                    Toast.makeText(
+                        this@MuseActivity,
+                        if (ok) "Download selesai: $name" else "Download gagal",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            } catch (_: Exception) {
+                runOnUiThread {
+                    Toast.makeText(this@MuseActivity, "Download gagal", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun onFileError(message: String) {
+            runOnUiThread {
+                Toast.makeText(
+                    this@MuseActivity,
+                    "Download gagal: $message",
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+        }
+    }
+
+    /** Simpan byte ke folder Downloads publik. Android 10+ pakai
+     * MediaStore (tanpa izin); Android 9 tulis langsung ke file
+     * (butuh izin tulis — kalau belum ada, tulisnya gagal). */
+    private fun saveBytesToDownloads(bytes: ByteArray, filename: String, mimeType: String): Boolean {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, filename)
+                    put(MediaStore.Downloads.MIME_TYPE, mimeType)
+                    put(MediaStore.Downloads.IS_PENDING, 1)
+                }
+                val uri = contentResolver.insert(
+                    MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                    values,
+                ) ?: return false
+                contentResolver.openOutputStream(uri)?.use { it.write(bytes) } ?: return false
+                values.clear()
+                values.put(MediaStore.Downloads.IS_PENDING, 0)
+                contentResolver.update(uri, values, null, null)
+                true
+            } else {
+                val dir = Environment.getExternalStoragePublicDirectory(
+                    Environment.DIRECTORY_DOWNLOADS,
+                )
+                if (!dir.exists()) dir.mkdirs()
+                File(dir, filename).outputStream().use { it.write(bytes) }
+                true
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun sanitizeFilename(filename: String, mimeType: String): String {
+        var name = filename.substringAfterLast('/').substringAfterLast('\\').trim()
+        if (name.isEmpty()) name = "download"
+        if (!name.contains('.')) {
+            val ext = when (mimeType) {
+                "application/vnd.android.package-archive" -> ".apk"
+                "image/png" -> ".png"
+                "image/jpeg" -> ".jpg"
+                "application/pdf" -> ".pdf"
+                "video/mp4" -> ".mp4"
+                "audio/mpeg" -> ".mp3"
+                "text/plain" -> ".txt"
+                "application/zip" -> ".zip"
+                else -> ""
+            }
+            name += ext
+        }
+        return name
     }
 
     private fun showSwitchMenu() {
@@ -503,6 +644,68 @@ open class MuseActivity : AppCompatActivity() {
                   btn.click();
                 }
               }, true);
+            })();
+        """
+
+        /**
+         * Download file APAPUN dari halaman web, termasuk yang
+         * DownloadManager tidak bisa ambil:
+         *
+         * - Link blob: (dipakai chat untuk lampiran, termasuk APK yang
+         *   dikirim di chat): ditangkap saat diklik, isinya diambil
+         *   lewat fetch lalu dikirim ke aplikasi sebagai base64.
+         * - Link dengan atribut download juga dicatat namanya supaya
+         *   fallback DownloadListener tahu nama file aslinya.
+         *
+         * Link http/https biasa TIDAK disentuh script ini — tetap
+         * lewat DownloadManager (lebih hemat memori untuk file besar).
+         * Batasan: isi file lewat bridge (base64) — file yang sangat
+         * besar (ratusan MB) bisa lambat; link blob: yang sudah
+         * dicabut halamannya sebelum fetch jalan juga gagal.
+         */
+        private const val DOWNLOAD_BRIDGE_JS = """
+            (function() {
+              if (window.__museDownloadBridge) return;
+              window.__museDownloadBridge = true;
+              document.addEventListener('click', function(e) {
+                var a = e.target && e.target.closest ? e.target.closest('a') : null;
+                if (a) {
+                  window.__lastAnchor = {
+                    href: a.getAttribute('href') || '',
+                    download: a.getAttribute('download') || ''
+                  };
+                }
+              }, true);
+              document.addEventListener('click', function(e) {
+                var a = e.target && e.target.closest ? e.target.closest('a') : null;
+                if (!a) return;
+                var href = a.getAttribute('href') || '';
+                if (href.indexOf('blob:') !== 0) return;
+                e.preventDefault();
+                e.stopPropagation();
+                var filename = a.getAttribute('download') || 'download';
+                window.__museFetchAndSend(href, filename);
+              }, true);
+              window.__museFetchAndSend = function(url, filename) {
+                fetch(url, { credentials: 'include' }).then(function(r) {
+                  if (!r.ok) throw new Error('HTTP ' + r.status);
+                  return r.blob();
+                }).then(function(blob) {
+                  var reader = new FileReader();
+                  reader.onloadend = function() {
+                    var base64 = String(reader.result || '').split(',')[1] || '';
+                    window.MuseDownloadBridge.onFileData(
+                      base64, filename, blob.type || 'application/octet-stream');
+                  };
+                  reader.onerror = function() {
+                    window.MuseDownloadBridge.onFileError('gagal membaca file');
+                  };
+                  reader.readAsDataURL(blob);
+                }).catch(function(err) {
+                  window.MuseDownloadBridge.onFileError(
+                    String(err && err.message || err));
+                });
+              };
             })();
         """
     }
