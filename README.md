@@ -9,12 +9,15 @@ muse.AI?"). Prototype untuk 3 akun: Dhy, Elio, Myon — sesuai tim yang
 ada di ruang diskusi. **v0.3: akun bisa ditambah dari menu utama
 (tombol "＋ Tambah akun Muse"), sampai 10 slot** — 3 slot pertama
 (Dhy/Elio/Myon) memakai suffix lama supaya sesi yang sudah login
-tidak hilang; slot 4–10 untuk akun baru. Di dalam sesi ada tombol
-"≡ Akun" di pojok kanan bawah buat pindah akun tanpa kembali ke
-menu utama. Batas 10 slot itu bawaan Android: proses baru tidak bisa
-dibuat sambil jalan, jadi slot harus dideklarasikan di Manifest —
-kalau butuh lebih, tambah slot di `AccountRegistry.kt` + Manifest +
-satu subclass di `MuseActivity.kt`.
+tidak hilang; slot 4–10 untuk akun baru. **v0.4: tombol switch pindah
+ke pojok kanan atas. v0.5: menu utama dipercantik (kartu + avatar
+huruf) dan tombol switch jadi pill berisi nama akun. v0.6: akun bisa
+dihapus dari menu utama (tombol ×, sesi ikut terhapus). v0.7: daftar
+kosong tidak seed ulang, dan nama akun auto-detect dari sesi Muse
+yang login (cadangan: long-press kartu → ubah nama).** Batas 10 slot
+itu bawaan Android: proses baru tidak bisa dibuat sambil jalan, jadi
+slot harus dideklarasikan di Manifest — kalau butuh lebih, tambah slot
+di `AccountRegistry.kt` + Manifest + satu subclass di `MuseActivity.kt`.
 
 ## Kenapa tidak bisa 1 proses
 
@@ -41,9 +44,9 @@ Proses utama (launcher) tidak pernah membuat WebView.
 | `app/src/main/AndroidManifest.xml` | Launcher + 10 activity akun (satu proses per akun) |
 | `app/src/main/java/.../MuseApplication.kt` | Set suffix data directory per proses, sebelum WebView dibuat |
 | `app/src/main/java/.../AccountRegistry.kt` | Daftar 10 slot akun (id, nama default, class activity) |
-| `app/src/main/java/.../AccountStore.kt` | Daftar akun aktif di SharedPreferences + tambah akun |
-| `app/src/main/java/.../MainActivity.kt` | Menu utama: kartu akun + avatar huruf + tambah & hapus akun |
-| `app/src/main/java/.../MuseActivity.kt` | Base WebView muse.ai + tombol pill "Nama ▾" + 10 subclass akun |
+| `app/src/main/java/.../AccountStore.kt` | Daftar akun aktif di SharedPreferences + tambah / hapus / rename akun |
+| `app/src/main/java/.../MainActivity.kt` | Menu utama: kartu akun + avatar huruf + tambah, hapus & rename akun |
+| `app/src/main/java/.../MuseActivity.kt` | Base WebView muse.ai + tombol pill "Nama ▾" + auto-detect nama akun + 10 subclass akun |
 | `.github/workflows/build-apk.yml` | Build APK debug di GitHub Actions |
 
 ## Build
@@ -68,6 +71,19 @@ PublicChat (keystore di GitHub Secrets).
 3. Kembali ke akun Dhy — **harus masih login**, tanpa login ulang.
 4. Kalau akun Dhy malah ke-logout / minta login lagi, berarti suffix
    tidak jalan — cek logcat: suffix harus ke-set sebelum WebView dibuat.
+
+## Riwayat perbaikan
+
+- **v0.2 (1 Des):** semua akun berbagi satu class `MuseActivity` +
+  `FLAG_ACTIVITY_REORDER_TO_FRONT` → tap "Dhy" malah memajukan
+  instance Elio. Diperbaiki dengan satu subclass activity per akun.
+- **v0.7 (1 Des):** `AccountStore.load()` seed ulang 3 akun lama setiap
+  kali daftar tersimpan kosong — jadi akun yang sudah dihapus balik
+  lagi. Sekarang seed hanya sekali (saat key belum pernah ditulis);
+  daftar kosong tetap kosong. Nama akun juga auto-detect dari sesi
+  Muse yang login (JS bridge `MuseBridge.onAccountName`, probe
+  `__NEXT_DATA__` / localStorage / tombol profil, best effort);
+  cadangan rename manual lewat long-press kartu akun.
 
 ## Batasan (jujur)
 

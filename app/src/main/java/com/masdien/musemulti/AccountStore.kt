@@ -18,14 +18,19 @@ object AccountStore {
     /** Daftar (slotId, nama tampilan), sesuai urutan penambahan. */
     fun load(context: Context): List<Pair<String, String>> {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val raw = prefs.getString(KEY_LIST, null)
-        if (raw.isNullOrBlank()) {
+        // Seed 3 akun lama HANYA kalau daftar belum pernah ditulis sama
+        // sekali. Daftar kosong (semua akun dihapus) adalah kondisi yang
+        // sah dan harus tetap kosong — dulu kodenya seed ulang setiap
+        // kali raw-nya kosong, jadi akun yang sudah dihapus balik lagi.
+        if (!prefs.contains(KEY_LIST)) {
             return listOf(
                 "acc_dhy" to "Dhy",
                 "acc_elio" to "Elio",
                 "acc_myon" to "Myon",
             ).also { save(context, it) }
         }
+        val raw = prefs.getString(KEY_LIST, "") ?: ""
+        if (raw.isBlank()) return emptyList()
         return raw.split(";").mapNotNull { part ->
             val i = part.indexOf(":")
             if (i <= 0) null else part.substring(0, i) to part.substring(i + 1)
@@ -36,6 +41,18 @@ object AccountStore {
         val raw = accounts.joinToString(";") { (id, name) -> "$id:${sanitize(name)}" }
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit().putString(KEY_LIST, raw).apply()
+    }
+
+    /**
+     * Ubah nama tampilan akun (dipakai auto-detect dari sesi Muse dan
+     * rename manual). Nama kosong ditolak — nama lama dipertahankan.
+     */
+    fun renameAccount(context: Context, slotId: String, newName: String) {
+        val clean = sanitize(newName)
+        val current = load(context).map { (id, name) ->
+            if (id == slotId) id to clean.ifBlank { name } else id to name
+        }
+        save(context, current)
     }
 
     /**

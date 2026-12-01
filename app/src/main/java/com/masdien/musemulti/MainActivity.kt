@@ -148,6 +148,9 @@ class MainActivity : AppCompatActivity() {
                 isFocusable = true
                 setPadding(dp(16), dp(14), dp(16), dp(14))
                 setOnClickListener { openAccount(slot.activity) }
+                // Long-press: ubah nama — cadangan kalau auto-detect
+                // dari sesi Muse tidak menemukan nama akunnya.
+                setOnLongClickListener { showRenameDialog(slotId, name); true }
             }
             if (rippleOut.resourceId != 0) {
                 row.foreground = ContextCompat.getDrawable(this, rippleOut.resourceId)
@@ -267,6 +270,28 @@ class MainActivity : AppCompatActivity() {
                 val slot = AccountRegistry.slotById(slotId)!!
                 refresh()
                 openAccount(slot.activity)
+            }
+            .setNegativeButton("Batal", null)
+            .show()
+    }
+
+    private fun showRenameDialog(slotId: String, name: String) {
+        val input = EditText(this).apply {
+            setText(name)
+            selectAll()
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Ubah nama akun")
+            .setMessage("Nama ini yang tampil di menu utama. Biasanya nama akun Muse yang login di sesi ini.")
+            .setView(input)
+            .setPositiveButton("Simpan") { _, _ ->
+                val newName = input.text.toString().trim()
+                if (newName.isEmpty()) {
+                    Toast.makeText(this, "Nama tidak boleh kosong", Toast.LENGTH_SHORT).show()
+                    return@setPositiveButton
+                }
+                AccountStore.renameAccount(this, slotId, newName)
+                refresh()
             }
             .setNegativeButton("Batal", null)
             .show()
