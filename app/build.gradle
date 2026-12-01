@@ -22,13 +22,15 @@ android {
         // API 28 = batas bawah WebView.setDataDirectorySuffix().
         minSdk = 28
         targetSdk = 35
-        versionCode = 11
-        versionName = "0.11"
+        versionCode = 12
+        versionName = "0.12"
     }
 
     signingConfigs {
         release {
-            storeFile = keystoreProperties["storeFile"] ? file(keystoreProperties["storeFile"]) : null
+            // storeFile di-resolve dari ROOT project — keystore.properties
+            // + release.keystore ditulis workflow di root repo, bukan di app/.
+            storeFile = keystoreProperties["storeFile"] ? rootProject.file(keystoreProperties["storeFile"]) : null
             storePassword = keystoreProperties["storePassword"]
             keyAlias = keystoreProperties["keyAlias"]
             keyPassword = keystoreProperties["keyPassword"]

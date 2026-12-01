@@ -12,7 +12,8 @@ dari Muse tersimpan di folder Downloads Android** (DownloadManager,
 pakai cookie sesi akun yang sedang dibuka). **v0.11: Enter di keyboard
 mengirim pesan (Shift+Enter tetap newline), tombol + di chat bisa
 attach file, DAN build sudah ditandatangani keystore tetap — update
-tidak lagi reset sesi.** 3 slot pertama (Dhy/Elio/Myon) memakai suffix lama supaya sesi yang sudah login tidak hilang;
+tidak lagi reset sesi. v0.12: tombol switch akun bisa di-drag ke mana
+saja di layar (tap tetap buka menu, posisi tersimpan).** 3 slot pertama (Dhy/Elio/Myon) memakai suffix lama supaya sesi yang sudah login tidak hilang;
 slot 4–10 untuk akun baru. **v0.4: tombol switch pindah ke pojok
 kanan atas. v0.5: menu utama dipercantik (kartu + avatar huruf) dan
 tombol switch jadi pill berisi nama akun. v0.6: akun bisa dihapus dari
@@ -116,10 +117,18 @@ PublicChat (keystore di GitHub Secrets).
   `ANDROID_KEYSTORE_*`, backup lokal
   `~/workspace/secure/muse-multi-account-release.keystore` — jangan
   commit). **Satu kali install ulang terakhir:** karena v0.10 di HP
-  ditandatangani debug key lama yang sudah hilang, update ke v0.11
+  ditandatangani debug key lama yang sudah hilang, update ke v0.11/v0.12
   TIDAK bisa menimpa — harus uninstall dulu (sesi ikut hilang, login
   ulang sekali), dan sesudah itu semua update berikutnya aman
-  menimpa tanpa reset sesi.
+  menimpa tanpa reset sesi. Catatan build: v0.11 GAGAL di CI
+  (`validateSigningRelease`: storeFile di-resolve dari folder app/,
+  padahal keystore ditulis di root repo — diperbaiki di v0.12 dengan
+  `rootProject.file(...)`).
+- **v0.12 (1 Des):** tombol switch akun bisa di-drag ke mana saja di
+  layar — tap tanpa geser tetap buka menu; posisi tersimpan di
+  SharedPreferences sebagai fraksi ukuran layar (tetap proporsional
+  walau HP diputar). Sudah termasuk semua isi v0.11 (Enter kirim
+  pesan + attach file + signing tetap); v0.11 tidak dikirim terpisah.
 
 ## Batasan (jujur)
 

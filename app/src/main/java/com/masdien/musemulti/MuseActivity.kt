@@ -5,6 +5,7 @@ import android.app.DownloadManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
 import android.net.Uri
@@ -13,6 +14,9 @@ import android.os.Bundle
 import android.os.Environment
 import android.view.Gravity
 import android.view.Menu
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewConfiguration
 import android.webkit.CookieManager
 import android.webkit.URLUtil
 import android.webkit.ValueCallback
@@ -26,6 +30,7 @@ import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import kotlin.math.abs
 
 /**
  * Satu WebView = satu akun. Activity ini selalu jalan di proses
@@ -41,6 +46,9 @@ import androidx.core.content.ContextCompat
  * (saat tambah akun / long-press kartu di menu utama) — aplikasi
  * tidak menebak nama dari sesi Muse (auto-detect dicabut di v0.8:
  * terlalu rapuh, struktur halaman muse.ai tidak didokumentasikan).
+ * Tombolnya bisa DIGESER (drag) ke mana saja di layar; posisinya
+ * tersimpan (fraksi dari ukuran layar, jadi tetap proporsional walau
+ * layar diputar). Tap tanpa geser tetap membuka menu.
  *
  * Download: WebView bawaan tidak menangani download sendiri, jadi
  * DownloadListener meneruskan file ke DownloadManager Android —
@@ -51,6 +59,14 @@ open class MuseActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
     private lateinit var switchButton: Button
+    private lateinit var rootLayout: FrameLayout
+
+    /** Status drag tombol switch (dipakai OnTouchListener). */
+    private var dragDownRawX = 0f
+    private var dragDownRawY = 0f
+    private var dragStartX = 0f
+    private var dragStartY = 0f
+    private var dragMoved = false
 
     /** Download yang tertunda karena menunggu izin tulis (Android 9 saja). */
     private var pendingDownload: DownloadRequest? = null
@@ -130,10 +146,13 @@ open class MuseActivity : AppCompatActivity() {
             setPadding(dp(18), dp(10), dp(18), dp(10))
             elevation = dp(6).toFloat()
             alpha = 0.95f
-            setOnClickListener { showSwitchMenu() }
+            // Tap = buka menu; geser = pindah posisi tombol. Klik
+            // biasa tidak dipakai — OnTouchListener yang membedakan
+            // tap vs drag (lihat onSwitchButtonTouch).
+            setOnTouchListener { v, event -> onSwitchButtonTouch(v, event) }
         }
 
-        val root = FrameLayout(this).apply {
+        rootLayout = FrameLayout(this).apply {
             addView(
                 webView,
                 FrameLayout.LayoutParams(
@@ -151,7 +170,91 @@ open class MuseActivity : AppCompatActivity() {
             }
             addView(switchButton, params)
         }
-        setContentView(root)
+        setContentView(rootLayout)
+        // Tempelkan posisi tombol yang terakhir disimpan (kalau ada);
+        // kalau belum pernah digeser, tetap di pojok kanan atas.
+        rootLayout.post { restoreSwitchButtonPosition() }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        // Rotasi mengubah ukuran layar — tempelkan lagi posisi tombol
+        // yang tersimpan (disimpan sebagai fraksi, jadi proporsional).
+        if (::rootLayout.isInitialized) {
+            rootLayout.post { restoreSwitchButtonPosition() }
+        }
+    }
+
+    /**
+     * Tap tombol switch = buka menu; geser = pindah posisi tombol.
+     * Yang membedakan keduanya: kalau jari bergerak melewati ambang
+     * sentuh sistem, itu drag; kalau tidak, itu tap. Posisi hasil
+     * drag disimpan supaya tetap di tempat yang sama saat sesi
+     * dibuka lagi.
+     */
+    private fun onSwitchButtonTouch(v: View, event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                dragDownRawX = event.rawX
+                dragDownRawY = event.rawY
+                dragStartX = v.x
+                dragStartY = v.y
+                dragMoved = false
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val dx = event.rawX - dragDownRawX
+                val dy = event.rawY - dragDownRawY
+                val slop = ViewConfiguration.get(this).scaledTouchSlop
+                if (!dragMoved && (abs(dx) > slop || abs(dy) > slop)) {
+                    dragMoved = true
+                }
+                if (dragMoved) {
+                    val parent = v.parent as View
+                    val maxX = (parent.width - v.width).toFloat().coerceAtLeast(0f)
+                    val maxY = (parent.height - v.height).toFloat().coerceAtLeast(0f)
+                    v.x = (dragStartX + dx).coerceIn(0f, maxX)
+                    v.y = (dragStartY + dy).coerceIn(0f, maxY)
+                }
+                return true
+            }
+            MotionEvent.ACTION_UP -> {
+                if (!dragMoved) {
+                    showSwitchMenu()
+                } else {
+                    saveSwitchButtonPosition()
+                }
+                return true
+            }
+            MotionEvent.ACTION_CANCEL -> return true
+            else -> return false
+        }
+    }
+
+    private fun saveSwitchButtonPosition() {
+        if (!::rootLayout.isInitialized || !::switchButton.isInitialized) return
+        val w = rootLayout.width
+        val h = rootLayout.height
+        if (w <= 0 || h <= 0) return
+        getSharedPreferences(PREFS_SWITCH_POS, Context.MODE_PRIVATE).edit()
+            .putFloat(KEY_POS_X_FRAC, switchButton.x / w)
+            .putFloat(KEY_POS_Y_FRAC, switchButton.y / h)
+            .apply()
+    }
+
+    private fun restoreSwitchButtonPosition() {
+        if (!::rootLayout.isInitialized || !::switchButton.isInitialized) return
+        val w = rootLayout.width
+        val h = rootLayout.height
+        if (w <= 0 || h <= 0) return
+        val prefs = getSharedPreferences(PREFS_SWITCH_POS, Context.MODE_PRIVATE)
+        if (!prefs.contains(KEY_POS_X_FRAC)) return
+        val fx = prefs.getFloat(KEY_POS_X_FRAC, 1f).coerceIn(0f, 1f)
+        val fy = prefs.getFloat(KEY_POS_Y_FRAC, 0f).coerceIn(0f, 1f)
+        val maxX = (w - switchButton.width).toFloat().coerceAtLeast(0f)
+        val maxY = (h - switchButton.height).toFloat().coerceAtLeast(0f)
+        switchButton.x = (fx * w).coerceIn(0f, maxX)
+        switchButton.y = (fy * h).coerceIn(0f, maxY)
     }
 
     override fun onResume() {
@@ -347,6 +450,9 @@ open class MuseActivity : AppCompatActivity() {
         private const val MENU_ADD = 1002
         private const val REQUEST_WRITE_STORAGE = 2001
         private const val FILE_CHOOSER_REQUEST = 2002
+        private const val PREFS_SWITCH_POS = "switch_button_pos"
+        private const val KEY_POS_X_FRAC = "x_frac"
+        private const val KEY_POS_Y_FRAC = "y_frac"
 
         /**
          * Enter di keyboard kirim pesan, Shift+Enter tetap newline.
