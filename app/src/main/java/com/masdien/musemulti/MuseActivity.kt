@@ -2,6 +2,8 @@ package com.masdien.musemulti
 
 import android.annotation.SuppressLint
 import android.content.Intent
+import android.graphics.Color
+import android.graphics.Typeface
 import android.os.Bundle
 import android.view.Gravity
 import android.view.Menu
@@ -13,6 +15,7 @@ import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.PopupMenu
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 
 /**
  * Satu WebView = satu akun. Activity ini selalu jalan di proses
@@ -31,6 +34,8 @@ open class MuseActivity : AppCompatActivity() {
     private lateinit var webView: WebView
     private lateinit var switchButton: Button
 
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -44,9 +49,22 @@ open class MuseActivity : AppCompatActivity() {
             loadUrl("https://muse.ai")
         }
 
+        // Tombol switch akun: pill gelap di pojok kanan atas,
+        // menampilkan nama akun yang sedang dibuka.
+        val currentName = AccountStore.load(this)
+            .firstOrNull { (slotId, _) ->
+                AccountRegistry.slotById(slotId)?.activity == this::class.java
+            }?.second ?: "Akun"
         switchButton = Button(this).apply {
-            text = "≡ Akun"
-            alpha = 0.85f
+            text = "$currentName ▾"
+            isAllCaps = false
+            textSize = 14f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            background = ContextCompat.getDrawable(context, R.drawable.bg_switch_button)
+            setPadding(dp(18), dp(10), dp(18), dp(10))
+            elevation = dp(6).toFloat()
+            alpha = 0.95f
             setOnClickListener { showSwitchMenu() }
         }
 
