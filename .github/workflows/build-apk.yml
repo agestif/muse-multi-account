@@ -1,7 +1,10 @@
 name: Build Muse Multi-Account APK
 
-# Prototype: APK debug (unsigned) saja — cukup untuk ngetes login
-# kepisah di HP. Rilis signed menyusul kalau prototype lolos tes.
+# APK release, ditandatangani keystore tetap (GitHub Secrets) supaya
+# install update di HP tidak gagal karena beda tanda tangan — sesi
+# login yang sudah ada tetap kesimpen. Keystore dibuat 1 Des 2026,
+# backup lokal di ~/workspace/secure/muse-multi-account-release.keystore
+# (JANGAN commit keystore / keystore.properties ke repo).
 on:
   workflow_dispatch:
   push:
@@ -37,11 +40,26 @@ jobs:
           [ -x "$SDKMANAGER" ] || SDKMANAGER="$ANDROID_HOME/cmdline-tools/16.0/bin/sdkmanager"
           yes | "$SDKMANAGER" --install "platforms;android-35" "build-tools;35.0.0"
 
-      - name: Build debug APK
-        run: ./gradlew assembleDebug --no-daemon
+      # Keystore tetap dari Secrets (bukan debug key yang dibuat baru
+      # tiap run). Tanpa ini, tiap build beda tanda tangan dan install
+      # update di HP gagal — harus uninstall + login ulang.
+      - name: Decode release keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 -d > release.keystore
+          cat > keystore.properties << 'EOF'
+          storeFile=release.keystore
+          storePassword=${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          keyAlias=${{ secrets.ANDROID_KEY_ALIAS }}
+          keyPassword=${{ secrets.ANDROID_KEY_PASSWORD }}
+          EOF
+
+      - name: Build release APK
+        run: ./gradlew assembleRelease --no-daemon
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: MuseMultiAccount-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: app/build/outputs/apk/release/app-release.apk

@@ -9,8 +9,10 @@ muse.AI?"). **v0.9: tidak ada lagi akun bawaan — menu utama mulai
 benar-benar kosong; semua akun ditambah manual dari tombol
 "＋ Tambah akun Muse", sampai 10 slot. v0.10: file yang di-download
 dari Muse tersimpan di folder Downloads Android** (DownloadManager,
-pakai cookie sesi akun yang sedang dibuka). 3 slot pertama (Dhy/Elio/
-Myon) memakai suffix lama supaya sesi yang sudah login tidak hilang;
+pakai cookie sesi akun yang sedang dibuka). **v0.11: Enter di keyboard
+mengirim pesan (Shift+Enter tetap newline), tombol + di chat bisa
+attach file, DAN build sudah ditandatangani keystore tetap — update
+tidak lagi reset sesi.** 3 slot pertama (Dhy/Elio/Myon) memakai suffix lama supaya sesi yang sudah login tidak hilang;
 slot 4–10 untuk akun baru. **v0.4: tombol switch pindah ke pojok
 kanan atas. v0.5: menu utama dipercantik (kartu + avatar huruf) dan
 tombol switch jadi pill berisi nama akun. v0.6: akun bisa dihapus dari
@@ -101,6 +103,23 @@ PublicChat (keystore di GitHub Secrets).
   dikirim supaya file yang butuh login tetap ter-download). Izin
   tulis hanya diminta di Android 9; Android 10+ tidak butuh.
   Batasan: link `blob:` / `data:` tidak didukung DownloadManager.
+- **v0.11 (1 Des):** (1) Enter di keyboard mengirim pesan
+  (Shift+Enter tetap newline) via JS injection yang mengeklik tombol
+  kirim — best-effort, kalau muse.ai mengubah label tombolnya perlu
+  disesuaikan lagi. (2) Tombol + di chat bisa attach file via
+  `WebChromeClient.onShowFileChooser` (pemilih file sistem Android,
+  tanpa izin tambahan). (3) **Build beralih dari debug ke release
+  signed keystore tetap** — v0.1–v0.10 memakai debug key yang dibuat
+  baru tiap run CI (terbukti: sertifikat v0.9 ≠ v0.10), jadi install
+  update selalu gagal dan harus uninstall + login ulang. Mulai v0.11
+  semua build pakai satu keystore yang sama (GitHub Secrets
+  `ANDROID_KEYSTORE_*`, backup lokal
+  `~/workspace/secure/muse-multi-account-release.keystore` — jangan
+  commit). **Satu kali install ulang terakhir:** karena v0.10 di HP
+  ditandatangani debug key lama yang sudah hilang, update ke v0.11
+  TIDAK bisa menimpa — harus uninstall dulu (sesi ikut hilang, login
+  ulang sekali), dan sesudah itu semua update berikutnya aman
+  menimpa tanpa reset sesi.
 
 ## Batasan (jujur)
 

@@ -12,3 +12,7 @@ app/build/
 # IDE
 .idea/
 *.DS_Store
+
+# Release signing — JANGAN commit keystore/password ke repo
+release.keystore
+keystore.properties

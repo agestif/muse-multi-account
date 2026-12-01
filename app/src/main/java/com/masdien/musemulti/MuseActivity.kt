@@ -15,6 +15,7 @@ import android.view.Gravity
 import android.view.Menu
 import android.webkit.CookieManager
 import android.webkit.URLUtil
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -54,6 +55,9 @@ open class MuseActivity : AppCompatActivity() {
     /** Download yang tertunda karena menunggu izin tulis (Android 9 saja). */
     private var pendingDownload: DownloadRequest? = null
 
+    /** Callback file chooser yang menunggu hasil pemilih file. */
+    private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
+
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -64,8 +68,44 @@ open class MuseActivity : AppCompatActivity() {
             settings.javaScriptEnabled = true // muse.ai butuh JS
             settings.domStorageEnabled = true
             settings.databaseEnabled = true
-            webViewClient = WebViewClient() // tautan tetap di dalam app
-            webChromeClient = WebChromeClient()
+            webViewClient = object : WebViewClient() {
+                override fun onPageFinished(view: WebView, url: String) {
+                    super.onPageFinished(view, url)
+                    // Enter di keyboard kirim pesan (bukan newline).
+                    // Di-inject sekali per dokumen; listener-nya menempel
+                    // di document jadi tetap jalan walau muse.ai pindah
+                    // halaman ala SPA.
+                    view.evaluateJavascript(ENTER_SEND_JS, null)
+                }
+            }
+            webChromeClient = object : WebChromeClient() {
+                // Tanpa ini, tap tombol + (attach file) di chat tidak
+                // menghasilkan apa-apa — WebView tidak membuka pemilih
+                // file sendiri.
+                override fun onShowFileChooser(
+                    view: WebView,
+                    filePathCallback: ValueCallback<Array<Uri>>,
+                    fileChooserParams: FileChooserParams,
+                ): Boolean {
+                    fileChooserCallback?.onReceiveValue(null)
+                    fileChooserCallback = filePathCallback
+                    val intent = fileChooserParams.createIntent().apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                    }
+                    return try {
+                        startActivityForResult(intent, FILE_CHOOSER_REQUEST)
+                        true
+                    } catch (_: Exception) {
+                        fileChooserCallback = null
+                        Toast.makeText(
+                            this@MuseActivity,
+                            "Tidak bisa membuka pemilih file",
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                        false
+                    }
+                }
+            }
             // Tanpa listener ini, tap link download di WebView tidak
             // menghasilkan apa-apa — file tidak ke mana-mana.
             setDownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
@@ -185,6 +225,15 @@ open class MuseActivity : AppCompatActivity() {
         }
     }
 
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == FILE_CHOOSER_REQUEST) {
+            val result = WebChromeClient.FileChooserParams.parseResult(resultCode, data)
+            fileChooserCallback?.onReceiveValue(result)
+            fileChooserCallback = null
+        }
+    }
+
     private fun onDownloadRequested(
         url: String,
         userAgent: String,
@@ -297,6 +346,59 @@ open class MuseActivity : AppCompatActivity() {
         private const val MENU_MAIN = 1001
         private const val MENU_ADD = 1002
         private const val REQUEST_WRITE_STORAGE = 2001
+        private const val FILE_CHOOSER_REQUEST = 2002
+
+        /**
+         * Enter di keyboard kirim pesan, Shift+Enter tetap newline.
+         * muse.ai versi web tidak mengirim pesan pakai Enter, jadi
+         * script ini menangkap Enter polos di kolom ketik lalu
+         * mengeklik tombol kirim. Tombol dicari dari yang paling
+         * spesifik (aria-label Send/Kirim) sampai yang paling umum
+         * (type=submit); kalau tidak ketemu, Enter dibiarkan apa
+         * adanya (newline) — tidak lebih buruk dari sebelumnya.
+         * Best-effort: struktur halaman muse.ai tidak didokumentasi-
+         * kan, jadi kalau muse.ai mengubah label tombolnya, script
+         * ini perlu disesuaikan lagi.
+         */
+        private const val ENTER_SEND_JS = """
+            (function() {
+              if (window.__museEnterSend) return;
+              window.__museEnterSend = true;
+              function isComposer(el) {
+                if (!el) return false;
+                var tag = (el.tagName || '').toLowerCase();
+                if (tag === 'textarea') return true;
+                if (el.isContentEditable) return true;
+                if (tag === 'input') {
+                  var t = (el.type || '').toLowerCase();
+                  return t === 'text' || t === 'search' || t === '';
+                }
+                return false;
+              }
+              function findSendButton() {
+                var sels = [
+                  'button[aria-label*="Send" i]',
+                  'button[aria-label*="Kirim" i]',
+                  'button[type="submit"]'
+                ];
+                for (var i = 0; i < sels.length; i++) {
+                  var b = document.querySelector(sels[i]);
+                  if (b && !b.disabled) return b;
+                }
+                return null;
+              }
+              document.addEventListener('keydown', function(e) {
+                if (e.key !== 'Enter' || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
+                if (!isComposer(e.target)) return;
+                var btn = findSendButton();
+                if (btn) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  btn.click();
+                }
+              }, true);
+            })();
+        """
     }
 
     /** Satu permintaan download yang menunggu izin tulis (Android 9 saja). */
