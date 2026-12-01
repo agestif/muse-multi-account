@@ -303,28 +303,12 @@ class MainActivity : AppCompatActivity() {
             .setMessage("Akun dihapus dari daftar dan sesi loginnya ikut kehapus. Kalau nanti ditambah lagi, harus login ulang.")
             .setPositiveButton("Hapus") { _, _ ->
                 AccountStore.removeAccount(this, slotId)
-                deleteAccountData(slotId)
+                AccountStore.deleteAccountData(this, slotId)
                 refresh()
                 Toast.makeText(this, "Akun $name dihapus", Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton("Batal", null)
             .show()
-    }
-
-    /**
-     * Hapus data WebView akun itu (cookie, cache, localStorage) supaya
-     * sesinya benar-benar logout. Best effort: kalau proses akun masih
-     * hidup, sisa file ikut bersih saat prosesnya mati — dan activity
-     * akun itu menutup sendiri lewat guard di MuseActivity.onResume.
-     */
-    private fun deleteAccountData(slotId: String) {
-        try {
-            val dir = java.io.File(applicationContext.dataDir, "app_webview_$slotId")
-            if (dir.exists()) dir.deleteRecursively()
-        } catch (_: Exception) {
-            // Abaikan — daftar akun sudah terhapus, sesi ikut bersih
-            // paling lambat saat proses akun dimatikan Android.
-        }
     }
 
     private fun openAccount(activity: Class<out MuseActivity>) {

@@ -5,16 +5,16 @@ login terpisah dan session-nya tidak saling timpa.
 
 Dibuat 1 Des 2026 atas permintaan Mas Dien di ruang diskusi tim
 ("bisa gak buatin aplikasi android. 1 aplikasi yang berisi banyak akun
-muse.AI?"). Prototype untuk 3 akun: Dhy, Elio, Myon — sesuai tim yang
-ada di ruang diskusi. **v0.3: akun bisa ditambah dari menu utama
-(tombol "＋ Tambah akun Muse"), sampai 10 slot** — 3 slot pertama
-(Dhy/Elio/Myon) memakai suffix lama supaya sesi yang sudah login
-tidak hilang; slot 4–10 untuk akun baru. **v0.4: tombol switch pindah
-ke pojok kanan atas. v0.5: menu utama dipercantik (kartu + avatar
-huruf) dan tombol switch jadi pill berisi nama akun. v0.6: akun bisa
-dihapus dari menu utama (tombol ×, sesi ikut terhapus). v0.7: daftar
-kosong tidak seed ulang. v0.8: auto-detect nama dicabut — nama profil
-sepenuhnya custom/manual (saat tambah akun / long-press kartu), tanpa
+muse.AI?"). **v0.9: tidak ada lagi akun bawaan — menu utama mulai
+benar-benar kosong; semua akun ditambah manual dari tombol
+"＋ Tambah akun Muse", sampai 10 slot.** 3 slot pertama (Dhy/Elio/
+Myon) memakai suffix lama supaya sesi yang sudah login tidak hilang;
+slot 4–10 untuk akun baru. **v0.4: tombol switch pindah ke pojok
+kanan atas. v0.5: menu utama dipercantik (kartu + avatar huruf) dan
+tombol switch jadi pill berisi nama akun. v0.6: akun bisa dihapus dari
+menu utama (tombol ×, sesi ikut terhapus). v0.7: daftar kosong tidak
+seed ulang. v0.8: auto-detect nama dicabut — nama profil sepenuhnya
+custom/manual (saat tambah akun / long-press kartu), tanpa
 tebak-tebakan dari sesi.** Batas 10 slot itu bawaan Android: proses baru tidak bisa dibuat sambil jalan, jadi
 slot harus dideklarasikan di Manifest — kalau butuh lebih, tambah slot
 di `AccountRegistry.kt` + Manifest + satu subclass di `MuseActivity.kt`.
@@ -87,6 +87,12 @@ PublicChat (keystore di GitHub Secrets).
   Nama profil sepenuhnya custom/manual: diisi saat tambah akun,
   diubah lewat long-press kartu akun di menu utama. Tidak ada lagi
   kode JS bridge di aplikasi.
+- **v0.9 (1 Des):** seed 3 akun bawaan (Dhy/Elio/Myon) **dihapus** —
+  install baru mulai dari menu utama yang benar-benar kosong.
+  Migrasi satu kali: kalau daftar tersimpan masih persis seed lama
+  yang belum pernah diubah, daftar + sesi login ketiganya ikut
+  dihapus (flag `seed_cleared_v09`, tidak jalan dua kali). Akun yang
+  sempat di-rename atau ditambah manual tidak kena.
 
 ## Batasan (jujur)
 

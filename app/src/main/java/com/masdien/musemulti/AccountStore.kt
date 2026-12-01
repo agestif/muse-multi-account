@@ -7,40 +7,71 @@ import android.content.Context
  * Format: "slotId:nama;slotId:nama" — nama dibersihkan dari
  * pemisah supaya parsing tidak rusak.
  *
- * Seed pertama kali: 3 akun lama (Dhy / Elio / Myon). Akun baru
- * dari tombol "Tambah akun" memakai slot kosong pertama.
+ * v0.9: TIDAK ADA lagi akun bawaan — install baru mulai dari menu
+ * utama yang benar-benar kosong; semua akun ditambah manual dari
+ * tombol "Tambah akun". Slot kosong pertama dipakai akun baru.
  */
 object AccountStore {
 
     private const val PREFS = "muse_accounts"
     private const val KEY_LIST = "account_list"
+    /** Ditulis sekali saat migrasi v0.9 jalan — supaya tidak jalan dua kali. */
+    private const val KEY_SEED_CLEARED = "seed_cleared_v09"
+
+    /** Seed bawaan lama (v0.1–v0.8): 3 akun Dhy/Elio/Myon. */
+    private val PRISTINE_SEED = setOf(
+        "acc_dhy" to "Dhy",
+        "acc_elio" to "Elio",
+        "acc_myon" to "Myon",
+    )
 
     /** Daftar (slotId, nama tampilan), sesuai urutan penambahan. */
     fun load(context: Context): List<Pair<String, String>> {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        // Seed 3 akun lama HANYA kalau daftar belum pernah ditulis sama
-        // sekali. Daftar kosong (semua akun dihapus) adalah kondisi yang
-        // sah dan harus tetap kosong — dulu kodenya seed ulang setiap
-        // kali raw-nya kosong, jadi akun yang sudah dihapus balik lagi.
-        if (!prefs.contains(KEY_LIST)) {
-            return listOf(
-                "acc_dhy" to "Dhy",
-                "acc_elio" to "Elio",
-                "acc_myon" to "Myon",
-            ).also { save(context, it) }
-        }
+        // v0.9: tidak ada lagi akun bawaan — install baru mulai dari
+        // menu utama yang benar-benar kosong.
+        if (!prefs.contains(KEY_LIST)) return emptyList()
         val raw = prefs.getString(KEY_LIST, "") ?: ""
         if (raw.isBlank()) return emptyList()
-        return raw.split(";").mapNotNull { part ->
+        val list = raw.split(";").mapNotNull { part ->
             val i = part.indexOf(":")
             if (i <= 0) null else part.substring(0, i) to part.substring(i + 1)
         }.filter { (id, _) -> AccountRegistry.slotById(id) != null }
+        // Migrasi satu kali (v0.9): kalau daftar yang tersimpan masih
+        // persis seed bawaan yang belum pernah diubah, hapus semuanya
+        // (daftar + sesi loginnya) supaya menu utama benar-benar kosong.
+        // Akun yang sempat di-rename atau ditambah manual tidak kena.
+        if (!prefs.getBoolean(KEY_SEED_CLEARED, false) &&
+            list.toSet() == PRISTINE_SEED
+        ) {
+            prefs.edit().putBoolean(KEY_SEED_CLEARED, true).apply()
+            save(context, emptyList())
+            list.forEach { (slotId, _) -> deleteAccountData(context, slotId) }
+            return emptyList()
+        }
+        return list
     }
 
     fun save(context: Context, accounts: List<Pair<String, String>>) {
         val raw = accounts.joinToString(";") { (id, name) -> "$id:${sanitize(name)}" }
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit().putString(KEY_LIST, raw).apply()
+    }
+
+    /**
+     * Hapus data WebView satu akun (cookie, cache, localStorage) supaya
+     * sesinya benar-benar logout. Best effort: kalau proses akun masih
+     * hidup, sisa file ikut bersih saat prosesnya mati — dan activity
+     * akun itu menutup sendiri lewat guard di MuseActivity.onResume.
+     */
+    fun deleteAccountData(context: Context, slotId: String) {
+        try {
+            val dir = java.io.File(context.applicationContext.dataDir, "app_webview_$slotId")
+            if (dir.exists()) dir.deleteRecursively()
+        } catch (_: Exception) {
+            // Abaikan — daftar akun sudah terhapus, sesi ikut bersih
+            // paling lambat saat proses akun dimatikan Android.
+        }
     }
 
     /**
