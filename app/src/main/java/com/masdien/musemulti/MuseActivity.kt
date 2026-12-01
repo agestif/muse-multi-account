@@ -9,14 +9,14 @@ import androidx.appcompat.app.AppCompatActivity
 
 /**
  * Satu WebView = satu akun. Activity ini selalu jalan di proses
- * :acc_* (lewat activity-alias), jadi CookieManager di proses ini
- * cuma melihat cookie akun ini saja.
+ * :acc_* (satu subclass per akun, masing-masing proses sendiri),
+ * jadi CookieManager di proses ini cuma melihat cookie akun ini saja.
  *
  * Suffix data directory sudah di-set di MuseApplication.onCreate()
  * sebelum WebView pertama dibuat — jangan panggil
  * WebView.setDataDirectorySuffix() lagi di sini.
  */
-class MuseActivity : AppCompatActivity() {
+open class MuseActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
 
@@ -52,3 +52,14 @@ class MuseActivity : AppCompatActivity() {
         super.onDestroy()
     }
 }
+
+// Satu subclass per akun — WAJIB beda class, bukan activity-alias.
+// Alasannya: MainActivity memakai FLAG_ACTIVITY_REORDER_TO_FRONT, dan
+// Android mencocokkan activity yang sudah jalan lewat "real activity"
+// (class target), bukan lewat alias. Kalau ketiga akun berbagi satu
+// class MuseActivity, tap "Dhy" malah memajukan instance Elio yang
+// sudah kebuka duluan — persis bug yang dilaporkan 1 Des 16:24.
+// Dengan class beda, tiap akun dicocokkan ke instance-nya sendiri.
+class MuseDhyActivity : MuseActivity()
+class MuseElioActivity : MuseActivity()
+class MuseMyonActivity : MuseActivity()

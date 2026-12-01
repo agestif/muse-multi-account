@@ -1,6 +1,5 @@
 package com.masdien.musemulti
 
-import android.content.ComponentName
 import android.content.Intent
 import android.os.Bundle
 import android.widget.Button
@@ -17,12 +16,12 @@ import androidx.appcompat.app.AppCompatActivity
  */
 class MainActivity : AppCompatActivity() {
 
-    data class Account(val label: String, val aliasClass: String)
+    data class Account(val label: String, val activity: Class<out MuseActivity>)
 
     private val accounts = listOf(
-        Account("Dhy", ".MuseDhy"),
-        Account("Elio", ".MuseElio"),
-        Account("Myon", ".MuseMyon"),
+        Account("Dhy", MuseDhyActivity::class.java),
+        Account("Elio", MuseElioActivity::class.java),
+        Account("Myon", MuseMyonActivity::class.java),
     )
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -57,10 +56,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openAccount(account: Account) {
-        // Explicit intent ke activity-alias akun itu. Alias-lah yang
-        // menentukan proses (:acc_dhy / :acc_elio / :acc_myon).
-        val intent = Intent().apply {
-            component = ComponentName(this@MainActivity, packageName + account.aliasClass)
+        // Intent eksplisit ke class activity akun itu. Class-nya yang
+        // menentukan proses (:acc_dhy / :acc_elio / :acc_myon, lihat
+        // AndroidManifest) — dan REORDER_TO_FRONT sekarang mencocokkan
+        // class yang benar, jadi tap "Dhy" tidak akan memajukan
+        // instance Elio lagi.
+        val intent = Intent(this, account.activity).apply {
             addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
         }
         startActivity(intent)

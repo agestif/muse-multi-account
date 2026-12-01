@@ -6,8 +6,12 @@ login terpisah dan session-nya tidak saling timpa.
 Dibuat 1 Des 2026 atas permintaan Mas Dien di ruang diskusi tim
 ("bisa gak buatin aplikasi android. 1 aplikasi yang berisi banyak akun
 muse.AI?"). Prototype untuk 3 akun: Dhy, Elio, Myon — sesuai tim yang
-ada di ruang diskusi. Tambah/kurangi akun = tambah satu
-`activity-alias` + satu mapping proses di `MuseApplication.kt`.
+ada di ruang diskusi. Tambah/kurangi akun = tambah satu subclass `MuseActivity` + satu
+`<activity android:process=":acc_*">` di Manifest + satu baris di
+`MainActivity.kt`. Jangan pakai `activity-alias` ke satu class yang
+sama: `FLAG_ACTIVITY_REORDER_TO_FRONT` mencocokkan "real activity",
+jadi tap akun lain malah memajukan instance akun yang sudah kebuka
+(bug v0.1, dilaporkan 1 Des 16:24 — buka Dhy malah kebuka sesi Elio).
 
 ## Kenapa tidak bisa 1 proses
 
@@ -31,10 +35,10 @@ Proses utama (launcher) tidak pernah membuat WebView.
 
 | File | Peran |
 |---|---|
-| `app/src/main/AndroidManifest.xml` | Launcher + `MuseActivity` + 3 `activity-alias` (satu proses per akun) |
+| `app/src/main/AndroidManifest.xml` | Launcher + 3 activity akun (satu proses per akun) |
 | `app/src/main/java/.../MuseApplication.kt` | Set suffix data directory per proses, sebelum WebView dibuat |
 | `app/src/main/java/.../MainActivity.kt` | Layar pilih akun (launcher, tanpa WebView) |
-| `app/src/main/java/.../MuseActivity.kt` | Satu WebView per proses, buka https://muse.ai |
+| `app/src/main/java/.../MuseActivity.kt` | Base WebView muse.ai + 3 subclass akun (Dhy/Elio/Myon) |
 | `.github/workflows/build-apk.yml` | Build APK debug di GitHub Actions |
 
 ## Build
