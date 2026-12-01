@@ -141,7 +141,9 @@ PublicChat (keystore di GitHub Secrets).
   Android 9). Link `data:` juga disimpan langsung; link http/https
   biasa tetap lewat DownloadManager. Batasan: isi lewat bridge
   (base64) — file yang sangat besar bisa lambat; blob: yang sudah
-  dicabut halamannya sebelum fetch jalan juga gagal.
+  dicabut halamannya sebelum fetch jalan juga gagal. **APK dirilis di
+  GitHub Releases:** https://github.com/sansandyy162-stack/muse-multi-account/releases/tag/v0.13
+  (link download langsung, permanen — tidak perlu login GitHub).
 
 ## Batasan (jujur)
 
