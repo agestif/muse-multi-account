@@ -23,7 +23,7 @@ import androidx.appcompat.app.AppCompatActivity
  * sebelum WebView pertama dibuat — jangan panggil
  * WebView.setDataDirectorySuffix() lagi di sini.
  *
- * Tombol "≡ Akun" di pojok kanan bawah membuka menu pindah akun
+ * Tombol "≡ Akun" di pojok kanan atas membuka menu pindah akun
  * tanpa kembali ke menu utama.
  */
 open class MuseActivity : AppCompatActivity() {
@@ -63,7 +63,7 @@ open class MuseActivity : AppCompatActivity() {
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT,
             ).apply {
-                gravity = Gravity.BOTTOM or Gravity.END
+                gravity = Gravity.TOP or Gravity.END
                 setMargins(margin, margin, margin, margin)
             }
             addView(switchButton, params)
