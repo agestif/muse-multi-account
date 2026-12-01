@@ -42,7 +42,7 @@ Proses utama (launcher) tidak pernah membuat WebView.
 | `app/src/main/java/.../MuseApplication.kt` | Set suffix data directory per proses, sebelum WebView dibuat |
 | `app/src/main/java/.../AccountRegistry.kt` | Daftar 10 slot akun (id, nama default, class activity) |
 | `app/src/main/java/.../AccountStore.kt` | Daftar akun aktif di SharedPreferences + tambah akun |
-| `app/src/main/java/.../MainActivity.kt` | Menu utama: kartu akun + avatar huruf + tombol tambah akun |
+| `app/src/main/java/.../MainActivity.kt` | Menu utama: kartu akun + avatar huruf + tambah & hapus akun |
 | `app/src/main/java/.../MuseActivity.kt` | Base WebView muse.ai + tombol pill "Nama ▾" + 10 subclass akun |
 | `.github/workflows/build-apk.yml` | Build APK debug di GitHub Actions |
 

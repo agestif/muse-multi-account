@@ -89,6 +89,20 @@ open class MuseActivity : AppCompatActivity() {
         setContentView(root)
     }
 
+    override fun onResume() {
+        super.onResume()
+        // Kalau akun ini sudah dihapus dari menu utama selagi sesinya
+        // masih kebuka di belakang, tutup sesi ini — jangan biarkan
+        // akun yang sudah dihapus tetap bisa dibuka.
+        val mySlotId =
+            AccountRegistry.slots.firstOrNull { it.activity == this::class.java }?.id
+        if (mySlotId != null &&
+            AccountStore.load(this).none { it.first == mySlotId }
+        ) {
+            finish()
+        }
+    }
+
     override fun onPause() {
         super.onPause()
         // Simpan cookie ke disk setiap kali sesi ditinggalkan, supaya

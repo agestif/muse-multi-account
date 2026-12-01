@@ -39,6 +39,15 @@ object AccountStore {
     }
 
     /**
+     * Hapus akun dari daftar. Slot-nya jadi kosong dan bisa dipakai
+     * akun baru lagi.
+     */
+    fun removeAccount(context: Context, slotId: String) {
+        val current = load(context).filter { it.first != slotId }
+        save(context, current)
+    }
+
+    /**
      * Tambah akun baru di slot kosong pertama.
      * @return slotId yang dipakai, atau null kalau semua slot penuh.
      */

@@ -115,8 +115,20 @@ class MainActivity : AppCompatActivity() {
         }
         listLayout.addView(section)
 
-        // Kartu akun: avatar huruf + nama + chevron
         val accounts = AccountStore.load(this)
+
+        // State kosong: belum ada akun sama sekali
+        if (accounts.isEmpty()) {
+            val empty = TextView(this).apply {
+                text = "Belum ada akun. Tambah akun Muse dulu di bawah."
+                textSize = 14f
+                setTextColor(ContextCompat.getColor(context, R.color.text_secondary))
+                setPadding(0, 0, 0, dp(12))
+            }
+            listLayout.addView(empty)
+        }
+
+        // Kartu akun: avatar huruf + nama + chevron
         val avatarColors = listOf(
             R.color.avatar_1,
             R.color.avatar_2,
@@ -177,6 +189,14 @@ class MainActivity : AppCompatActivity() {
             }
             texts.addView(nameView)
             texts.addView(subView)
+            val deleteView = TextView(this).apply {
+                text = "×"
+                textSize = 22f
+                setTextColor(ContextCompat.getColor(context, R.color.text_secondary))
+                gravity = Gravity.CENTER
+                setPadding(dp(12), dp(8), dp(12), dp(8))
+                setOnClickListener { showDeleteDialog(slotId, name) }
+            }
             val chevron = TextView(this).apply {
                 text = "›"
                 textSize = 24f
@@ -184,6 +204,7 @@ class MainActivity : AppCompatActivity() {
             }
             row.addView(avatar)
             row.addView(texts)
+            row.addView(deleteView)
             row.addView(chevron)
             val rowParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -249,6 +270,36 @@ class MainActivity : AppCompatActivity() {
             }
             .setNegativeButton("Batal", null)
             .show()
+    }
+
+    private fun showDeleteDialog(slotId: String, name: String) {
+        AlertDialog.Builder(this)
+            .setTitle("Hapus akun $name?")
+            .setMessage("Akun dihapus dari daftar dan sesi loginnya ikut kehapus. Kalau nanti ditambah lagi, harus login ulang.")
+            .setPositiveButton("Hapus") { _, _ ->
+                AccountStore.removeAccount(this, slotId)
+                deleteAccountData(slotId)
+                refresh()
+                Toast.makeText(this, "Akun $name dihapus", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Batal", null)
+            .show()
+    }
+
+    /**
+     * Hapus data WebView akun itu (cookie, cache, localStorage) supaya
+     * sesinya benar-benar logout. Best effort: kalau proses akun masih
+     * hidup, sisa file ikut bersih saat prosesnya mati — dan activity
+     * akun itu menutup sendiri lewat guard di MuseActivity.onResume.
+     */
+    private fun deleteAccountData(slotId: String) {
+        try {
+            val dir = java.io.File(applicationContext.dataDir, "app_webview_$slotId")
+            if (dir.exists()) dir.deleteRecursively()
+        } catch (_: Exception) {
+            // Abaikan — daftar akun sudah terhapus, sesi ikut bersih
+            // paling lambat saat proses akun dimatikan Android.
+        }
     }
 
     private fun openAccount(activity: Class<out MuseActivity>) {
