@@ -14,9 +14,9 @@ Ambil APK terbaru di halaman Releases:
 
 **[Halaman Releases](https://github.com/sansandyy162-stack/muse-multi-account/releases)**
 
-Versi terbaru saat ini **v0.15**, link langsung:
+Versi terbaru saat ini **v0.20**, link langsung:
 
-**[Download v0.15](https://github.com/sansandyy162-stack/muse-multi-account/releases/download/v0.15/MuseMultiAccount-v0.15.apk)**
+**[Download v0.20](https://github.com/sansandyy162-stack/muse-multi-account/releases/download/v0.20/MuseMultiAccount-v0.20.apk)**
 
 Cara pasang:
 
@@ -50,6 +50,16 @@ Syarat: Android 9 ke atas. Ukuran APK sekitar 6 MB.
   satu akun selesai menjawab perintahmu, muncul notifikasi dengan
   nama akun itu (misal judulnya "Dhy", isinya cuplikan jawaban).
   Ketuk notifikasi untuk langsung membuka sesi akun itu.
+  Sejak v0.19 notifikasi live sudah terverifikasi jalan.
+- **Dashboard akun (v0.20).** Menu utama menampilkan ringkasan
+  (jumlah akun, yang online, balasan hari ini, belum dibaca) dan
+  satu kartu per akun: titik warna + nama + badge status (Online /
+  Perlu login / AKTIF), statistik (balasan hari ini, belum dibaca,
+  terakhir dibuka), dan aksi cepat (Buka, Muat ulang, Bisukan).
+  Kartu diurutkan: akun aktif dulu, lalu yang ada belum dibaca,
+  lalu sisanya. Status login bersifat terakhir diketahui — tidak
+  ada pengecekan background. Tahan lama kartu untuk ubah nama,
+  ubah warna, atau hapus akun.
 - **Tombol + bisa kirim file.** Lampiran dari chat bisa di-upload
   dari HP.
 - **Download file apa saja.** File dari Muse — termasuk lampiran

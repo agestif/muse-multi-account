@@ -105,6 +105,18 @@ open class MuseActivity : AppCompatActivity() {
             webViewClient = object : WebViewClient() {
                 override fun onPageFinished(view: WebView, url: String) {
                     super.onPageFinished(view, url)
+                    // Status login terakhir diketahui (dashboard
+                    // v0.20): halaman login/auth berarti sesi mati;
+                    // halaman muse.ai lain berarti sesi masih hidup.
+                    // Heuristik URL saja — tidak menebak DOM.
+                    mySlotId()?.let { slotId ->
+                        val lower = url.lowercase()
+                        val onLoginPage = "login" in lower ||
+                            "signin" in lower ||
+                            "sign-in" in lower ||
+                            "/auth" in lower
+                        DashboardStore.setLoggedIn(this@MuseActivity, slotId, !onLoginPage)
+                    }
                     // Enter di keyboard = baris baru (bukan kirim
                     // pesan). Di-inject sekali per dokumen; listener-
                     // nya menempel di document jadi tetap jalan
@@ -303,6 +315,10 @@ open class MuseActivity : AppCompatActivity() {
             finish()
             return
         }
+        // Dashboard (v0.20): sesi ini dibuka = tandai sudah dibaca +
+        // catat waktu dibuka. Mencakup semua jalur masuk (tap kartu
+        // di dashboard, menu pill, ketuk notifikasi).
+        mySlotId?.let { DashboardStore.markOpened(this, it) }
         // Nama akun bisa berubah (rename manual) — segarkan
         // label tombol switch setiap kali sesi ini dibuka lagi.
         if (::switchButton.isInitialized) {
@@ -311,6 +327,20 @@ open class MuseActivity : AppCompatActivity() {
                     AccountRegistry.slotById(slotId)?.activity == this::class.java
                 }?.second ?: "Akun"
             switchButton.text = "$currentName ▾"
+        }
+    }
+
+    /** Slot akun sesi ini (dari class activity-nya). */
+    private fun mySlotId(): String? =
+        AccountRegistry.slots.firstOrNull { it.activity == this::class.java }?.id
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        // "Muat ulang" dari kartu dashboard: activity sudah jalan
+        // (REORDER_TO_FRONT), jadi muat ulang WebView-nya di sini.
+        if (intent.getBooleanExtra(EXTRA_RELOAD, false) && ::webView.isInitialized) {
+            webView.reload()
         }
     }
 
@@ -531,16 +561,27 @@ open class MuseActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun onReplyFinished(snippet: String) {
+            val slotId =
+                AccountRegistry.slots.firstOrNull {
+                    it.activity == this@MuseActivity::class.java
+                }?.id ?: return
             val fg = isForeground
+            // Statistik dashboard (v0.20) selalu dicatat: balasan
+            // dihitung walau sedang dibuka; "belum dibaca" cuma naik
+            // kalau user tidak sedang melihat sesi ini.
+            DashboardStore.recordReply(this@MuseActivity, slotId, markUnread = !fg)
             if (fg) return
+            // Akun yang dibisukan tetap menghitung statistik tapi
+            // tidak memunculkan notifikasi.
+            if (DashboardStore.getStats(this@MuseActivity, slotId).muted) return
             val slotIndex =
                 AccountRegistry.slots.indexOfFirst {
                     it.activity == this@MuseActivity::class.java
                 }
             if (slotIndex < 0) return
             val name = AccountStore.load(this@MuseActivity)
-                .firstOrNull { (slotId, _) ->
-                    AccountRegistry.slotById(slotId)?.activity ==
+                .firstOrNull { (id, _) ->
+                    AccountRegistry.slotById(id)?.activity ==
                         this@MuseActivity::class.java
                 }?.second ?: "Muse"
             NotificationHelper.notifyReplyDone(
@@ -650,6 +691,8 @@ open class MuseActivity : AppCompatActivity() {
         private const val MENU_ADD = 1002
         private const val REQUEST_WRITE_STORAGE = 2001
         private const val FILE_CHOOSER_REQUEST = 2002
+        /** Intent extra dari dashboard: muat ulang WebView akun ini. */
+        const val EXTRA_RELOAD = "extra_reload"
         private const val PREFS_SWITCH_POS = "switch_button_pos"
         private const val KEY_POS_X_FRAC = "x_frac"
         private const val KEY_POS_Y_FRAC = "y_frac"
