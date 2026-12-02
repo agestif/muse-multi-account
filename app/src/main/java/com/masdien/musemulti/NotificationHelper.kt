@@ -65,6 +65,7 @@ object NotificationHelper {
             .setContentText(text)
             .setStyle(Notification.BigTextStyle().bigText(text))
             .setContentIntent(pending)
+            .setGroup(BadgeHelper.GROUP_KEY)
             .setAutoCancel(true)
             .build()
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager

@@ -319,6 +319,7 @@ open class MuseActivity : AppCompatActivity() {
         // catat waktu dibuka. Mencakup semua jalur masuk (tap kartu
         // di dashboard, menu pill, ketuk notifikasi).
         mySlotId?.let { DashboardStore.markOpened(this, it) }
+        BadgeHelper.syncBadge(this)
         // Nama akun bisa berubah (rename manual) — segarkan
         // label tombol switch setiap kali sesi ini dibuka lagi.
         if (::switchButton.isInitialized) {
@@ -570,6 +571,7 @@ open class MuseActivity : AppCompatActivity() {
             // dihitung walau sedang dibuka; "belum dibaca" cuma naik
             // kalau user tidak sedang melihat sesi ini.
             DashboardStore.recordReply(this@MuseActivity, slotId, markUnread = !fg)
+            BadgeHelper.syncBadge(this@MuseActivity)
             if (fg) return
             // Akun yang dibisukan tetap menghitung statistik tapi
             // tidak memunculkan notifikasi.

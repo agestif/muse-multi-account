@@ -3,6 +3,7 @@ package com.masdien.musemulti
 import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -70,6 +71,15 @@ class MainActivity : AppCompatActivity() {
             )
         }
         setContentView(scroll)
+        // Cek update otomatis (v0.21): maksimal 1x/hari, di thread
+        // background, gagal diam-diam. Kalau ada update, banner
+        // tampil lewat refresh() di onResume.
+        Thread {
+            val result = UpdateChecker.checkNow(this, force = false)
+            if (result is UpdateChecker.CheckResult.UpdateAvailable) {
+                runOnUiThread { refresh() }
+            }
+        }.start()
     }
 
     override fun onResume() {
@@ -150,6 +160,62 @@ class MainActivity : AppCompatActivity() {
             LinearLayout.LayoutParams.WRAP_CONTENT,
         ).apply { bottomMargin = dp(20) }
         listLayout.addView(summary, summaryParams)
+
+        // Banner "Update tersedia" (v0.21): dari cache cek terakhir.
+        // Cuma tag versi + tombol Download. Download membuka URL APK
+        // di browser (alir instalasi sistem, user yang mengonfirmasi).
+        // TIDAK PERNAH download/instal diam-diam.
+        val cachedUpdate = UpdateChecker.cachedUpdate(this)
+        if (cachedUpdate != null &&
+            UpdateChecker.isNewer(cachedUpdate.tag, BuildConfig.VERSION_NAME)
+        ) {
+            val banner = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = ContextCompat.getDrawable(context, R.drawable.bg_account_card)
+                setPadding(dp(16), dp(12), dp(16), dp(12))
+            }
+            val bannerText = TextView(this).apply {
+                text = "Update tersedia ${cachedUpdate.tag}"
+                textSize = 15f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(ContextCompat.getColor(context, R.color.text_primary))
+                layoutParams = LinearLayout.LayoutParams(
+                    0,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    1f,
+                )
+            }
+            val downloadButton = Button(this).apply {
+                text = "Download"
+                isAllCaps = false
+                textSize = 13f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.WHITE)
+                background = ContextCompat.getDrawable(context, R.drawable.bg_add_button)
+                setPadding(dp(16), dp(8), dp(16), dp(8))
+                setOnClickListener {
+                    try {
+                        startActivity(
+                            Intent(Intent.ACTION_VIEW, Uri.parse(cachedUpdate.apkUrl)),
+                        )
+                    } catch (_: Exception) {
+                        Toast.makeText(
+                            this@MainActivity,
+                            "Tidak bisa membuka link download",
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                }
+            }
+            banner.addView(bannerText)
+            banner.addView(downloadButton)
+            val bannerParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = dp(20) }
+            listLayout.addView(banner, bannerParams)
+        }
 
         // Label section
         val section = TextView(this).apply {
@@ -413,6 +479,51 @@ class MainActivity : AppCompatActivity() {
         ).apply { topMargin = dp(8) }
         listLayout.addView(testNotifButton, testNotifParams)
 
+        // Periksa update manual (v0.21): memaksa cek ke GitHub.
+        // Hasil: toast "Update tersedia vX.XX" / "Sudah versi terbaru";
+        // gagal (offline) = diam, sesuai spek.
+        val checkUpdateButton = Button(this).apply {
+            text = "Periksa update"
+            isAllCaps = false
+            textSize = 14f
+            setTextColor(ContextCompat.getColor(context, R.color.text_primary))
+            background = ContextCompat.getDrawable(context, R.drawable.bg_account_card)
+            setPadding(0, dp(12), 0, dp(12))
+            setOnClickListener { v ->
+                val btn = v as Button
+                btn.text = "Memeriksa update…"
+                btn.isEnabled = false
+                Thread {
+                    val result = UpdateChecker.checkNow(this@MainActivity, force = true)
+                    runOnUiThread {
+                        btn.text = "Periksa update"
+                        btn.isEnabled = true
+                        when (result) {
+                            is UpdateChecker.CheckResult.UpdateAvailable -> {
+                                Toast.makeText(
+                                    this@MainActivity,
+                                    "Update tersedia ${result.info.tag}",
+                                    Toast.LENGTH_LONG,
+                                ).show()
+                                refresh()
+                            }
+                            UpdateChecker.CheckResult.UpToDate -> Toast.makeText(
+                                this@MainActivity,
+                                "Sudah versi terbaru",
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                            else -> { /* Gagal (offline / error API): diam. */ }
+                        }
+                    }
+                }.start()
+            }
+        }
+        val checkUpdateParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+        ).apply { topMargin = dp(8) }
+        listLayout.addView(checkUpdateButton, checkUpdateParams)
+
         // Footer
         val footer = TextView(this).apply {
             text = "Maksimal ${AccountRegistry.slots.size} akun · tiap akun punya proses & cookie sendiri"
@@ -422,6 +533,10 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, dp(20), 0, 0)
         }
         listLayout.addView(footer)
+
+        // Badge ikon launcher (v0.21): sinkronkan setiap kali dashboard
+        // digambar ulang (dibuka, bisukan diubah, akun dihapus).
+        BadgeHelper.syncBadge(this)
     }
 
     /** Badge kecil berbentuk pil (status Online / Perlu login / AKTIF). */
