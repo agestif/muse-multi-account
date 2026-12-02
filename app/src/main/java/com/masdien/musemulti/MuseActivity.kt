@@ -695,32 +695,33 @@ open class MuseActivity : AppCompatActivity() {
         """
 
         /**
-         * Notifikasi "Muse selesai menjawab" (v0.14, diperkuat v0.16).
+         * Notifikasi "Muse selesai menjawab" (v0.14, diperkuat v0.16,
+         * ditulis ulang v0.17).
          *
-         * Dua sinyal, supaya notif tidak hilang kalau muse.ai mengubah
-         * satu bagiannya:
+         * Pelajaran dari v0.15/v0.16: dua-duanya gagal total di HP user
+         * (notif live tidak pernah muncul) padahal izin nyala dan JS
+         * injeksi jalan (Enter jadi baris baru terbukti). Penyebabnya:
+         * deteksi lama menebak-nebak struktur DOM muse.ai — selector
+         * tombol Stop dan selector balasan asisten — dan ternyata
+         * keduanya tidak cocok dengan halaman aslinya.
          *
-         * 1. Tombol Stop (utama): halaman menampilkan kontrol Stop selama
-         *    Muse menjawab; saat kontrol itu hilang setelah sebelumnya
-         *    ada, jawaban selesai. Selector sengaja lebar — elemen apa
-         *    saja (bukan cuma <button>), aria-label/title berisi
-         *    Stop/Berhenti/Hentikan, atau teks tombolnya persis
-         *    Stop/Berhenti/Hentikan/"Stop generating"/"Batalkan".
-         *    v0.14 cuma cocok <button> dengan aria-label/title
-         *    Stop/Berhenti — di HP user ternyata tidak pernah cocok,
-         *    notif tidak pernah muncul padahal JS injeksi jalan
-         *    (Enter jadi baris baru terbukti).
-         * 2. Stabilisasi teks (cadangan): teks balasan asisten terakhir
-         *    tumbuh saat streaming lalu berhenti berubah ~3 detik
-         *    (2x cek 1,5 detik) — dianggap selesai. Dipakai kalau tombol
-         *    Stop tidak pernah terdeteksi. Teks harus tumbuh di 2 cek
-         *    berurutan baru dianggap streaming (supaya render malas
-         *    balasan lama tidak dikira balasan baru); cek pertama cuma
-         *    mencatat panjang teks awal.
+         * v0.17 tidak lagi menebak DOM. Sinyal utamanya adalah
+         * pertumbuhan teks halaman itu sendiri (tidak peduli elemen
+         * apa): saat Muse menjawab, teks di <main> (atau body) tumbuh
+         * terus; saat berhenti tumbuh ~3 detik (2x cek 1,5 detik),
+         * jawaban dianggap selesai. Teks harus tumbuh >20 karakter
+         * di 2 cek berurutan baru dianggap streaming (supaya render
+         * malas / perubahan kecil tidak dikira balasan baru). Cek
+         * pertama cuma mencatat panjang teks awal. Tombol Stop tetap
+         * dipakai sebagai sinyal tambahan (selector lebar v0.16):
+         * kalau tombol Stop pernah terlihat lalu hilang, notif
+         * langsung dikirim tanpa menunggu stabilisasi.
          *
-         * Pengawasnya MutationObserver di body + pengecekan ulang tiap
-         * 1,5 detik. Best-effort: struktur halaman muse.ai tidak
-         * didokumentasikan.
+         * Pengawasnya MutationObserver di body (dibatasi max 1x per
+         * 500 ms supaya innerText tidak dihitung tiap mutasi) +
+         * pengecekan ulang tiap 1,5 detik. Cuplikan notif tetap dari
+         * selector balasan asisten; kalau tidak ketemu, aplikasi
+         * menampilkan "Muse selesai menjawab".
          */
         private const val NOTIFY_JS = """
             (function() {
@@ -732,6 +733,18 @@ open class MuseActivity : AppCompatActivity() {
               var stableChecks = 0;
               var growthChecks = 0;
               var initialized = false;
+              var lastRun = 0;
+              function rootEl() {
+                try { return document.querySelector('main') || document.body; }
+                catch (e) { return document.body; }
+              }
+              function rootTextLen() {
+                try {
+                  var r = rootEl();
+                  var t = r ? (r.innerText || '') : '';
+                  return t.length;
+                } catch (e) { return 0; }
+              }
               function stopPresent() {
                 var sels = [
                   '[aria-label*="Stop" i]',
@@ -742,7 +755,7 @@ open class MuseActivity : AppCompatActivity() {
                   '[title*="Hentikan" i]'
                 ];
                 for (var i = 0; i < sels.length; i++) {
-                  if (document.querySelector(sels[i])) return true;
+                  try { if (document.querySelector(sels[i])) return true; } catch (e) {}
                 }
                 var els = document.querySelectorAll('button, [role="button"]');
                 for (var j = 0; j < els.length; j++) {
@@ -777,7 +790,7 @@ open class MuseActivity : AppCompatActivity() {
               }
               function check() {
                 var stop = stopPresent();
-                var len = lastReplyText().length;
+                var len = rootTextLen();
                 if (!initialized) {
                   initialized = true;
                   lastLen = len;
@@ -792,24 +805,32 @@ open class MuseActivity : AppCompatActivity() {
                   lastLen = len;
                   return;
                 }
-                if (len > lastLen) {
-                  growthChecks++;
+                if (generating && stopSeen) { finish(); return; }
+                var growth = len - lastLen;
+                if (growth > 0) {
                   lastLen = len;
                   stableChecks = 0;
-                  if (growthChecks >= 2) generating = true;
+                  if (growth > 20) {
+                    growthChecks++;
+                    if (growthChecks >= 2) generating = true;
+                  }
                   return;
                 }
+                if (growth < 0) { lastLen = len; stableChecks = 0; return; }
                 if (generating) {
-                  if (stopSeen) { finish(); return; }
-                  if (len > 0) {
-                    stableChecks++;
-                    if (stableChecks >= 2) finish();
-                  }
+                  stableChecks++;
+                  if (stableChecks >= 2) finish();
                 } else {
                   growthChecks = 0;
                 }
               }
-              new MutationObserver(check).observe(document.body, {
+              function checkThrottled() {
+                var now = Date.now();
+                if (now - lastRun < 500) return;
+                lastRun = now;
+                check();
+              }
+              new MutationObserver(checkThrottled).observe(document.body, {
                 childList: true, subtree: true, characterData: true
               });
               setInterval(check, 1500);
