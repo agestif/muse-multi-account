@@ -522,11 +522,37 @@ open class MuseActivity : AppCompatActivity() {
      * background — NotificationManager boleh dipanggil dari thread
      * mana saja. Kalau sesi ini sedang dibuka (foreground), user
      * sudah melihat jawabannya, jadi notif dilewati.
+     *
+     * DEBUG (v0.18-debug): onReplyStarted + Toast di onReplyFinished
+     * menunjukkan di layar apakah deteksi jalan — "Mulai menjawab"
+     * saat deteksi mengunci streaming, "Selesai" saat deteksi
+     * menganggap jawaban beres (beserta alasannya: notif dikirim
+     * atau dilewati karena foreground). Hapus sebelum rilis bersih.
      */
     private inner class NotifyBridge {
         @JavascriptInterface
+        fun onReplyStarted() {
+            runOnUiThread {
+                Toast.makeText(
+                    this@MuseActivity,
+                    "▶️ Deteksi: Muse mulai menjawab",
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+        }
+
+        @JavascriptInterface
         fun onReplyFinished(snippet: String) {
-            if (isForeground) return
+            val fg = isForeground
+            runOnUiThread {
+                Toast.makeText(
+                    this@MuseActivity,
+                    if (fg) "✅ Deteksi: selesai (foreground — notif dilewati)"
+                    else "✅ Deteksi: selesai — notif dikirim",
+                    Toast.LENGTH_LONG,
+                ).show()
+            }
+            if (fg) return
             val slotIndex =
                 AccountRegistry.slots.indexOfFirst {
                     it.activity == this@MuseActivity::class.java
@@ -734,6 +760,12 @@ open class MuseActivity : AppCompatActivity() {
               var growthChecks = 0;
               var initialized = false;
               var lastRun = 0;
+              var startedNotified = false;
+              function notifyStarted() {
+                if (startedNotified) return;
+                startedNotified = true;
+                try { window.MuseNotifyBridge.onReplyStarted(); } catch (e) {}
+              }
               function rootEl() {
                 try { return document.querySelector('main') || document.body; }
                 catch (e) { return document.body; }
@@ -786,6 +818,7 @@ open class MuseActivity : AppCompatActivity() {
                 stableChecks = 0;
                 growthChecks = 0;
                 lastLen = 0;
+                startedNotified = false;
                 try { window.MuseNotifyBridge.onReplyFinished(lastReplyText().slice(0, 140)); } catch (e) {}
               }
               function check() {
@@ -803,6 +836,7 @@ open class MuseActivity : AppCompatActivity() {
                   stableChecks = 0;
                   growthChecks = 0;
                   lastLen = len;
+                  notifyStarted();
                   return;
                 }
                 if (generating && stopSeen) { finish(); return; }
@@ -812,7 +846,10 @@ open class MuseActivity : AppCompatActivity() {
                   stableChecks = 0;
                   if (growth > 20) {
                     growthChecks++;
-                    if (growthChecks >= 2) generating = true;
+                    if (growthChecks >= 2) {
+                      generating = true;
+                      notifyStarted();
+                    }
                   }
                   return;
                 }
