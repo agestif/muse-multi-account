@@ -522,36 +522,16 @@ open class MuseActivity : AppCompatActivity() {
      * background — NotificationManager boleh dipanggil dari thread
      * mana saja. Kalau sesi ini sedang dibuka (foreground), user
      * sudah melihat jawabannya, jadi notif dilewati.
-     *
-     * DEBUG (v0.18-debug): onReplyStarted + Toast di onReplyFinished
-     * menunjukkan di layar apakah deteksi jalan — "Mulai menjawab"
-     * saat deteksi mengunci streaming, "Selesai" saat deteksi
-     * menganggap jawaban beres (beserta alasannya: notif dikirim
-     * atau dilewati karena foreground). Hapus sebelum rilis bersih.
      */
     private inner class NotifyBridge {
         @JavascriptInterface
         fun onReplyStarted() {
-            runOnUiThread {
-                Toast.makeText(
-                    this@MuseActivity,
-                    "▶️ Deteksi: Muse mulai menjawab",
-                    Toast.LENGTH_SHORT,
-                ).show()
-            }
+            // Sinyal deteksi saja; tidak ada aksi (dulu Toast diagnostik v0.18-debug, dihapus di v0.19).
         }
 
         @JavascriptInterface
         fun onReplyFinished(snippet: String) {
             val fg = isForeground
-            runOnUiThread {
-                Toast.makeText(
-                    this@MuseActivity,
-                    if (fg) "✅ Deteksi: selesai (foreground — notif dilewati)"
-                    else "✅ Deteksi: selesai — notif dikirim",
-                    Toast.LENGTH_LONG,
-                ).show()
-            }
             if (fg) return
             val slotIndex =
                 AccountRegistry.slots.indexOfFirst {
