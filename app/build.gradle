@@ -17,6 +17,12 @@ android {
     namespace = "com.masdien.musemulti"
     compileSdk = 35
 
+    // BuildConfig (dipakai UpdateChecker + banner: VERSION_NAME) —
+    // AGP 8+ tidak men-generate-nya secara default.
+    buildFeatures {
+        buildConfig = true
+    }
+
     defaultConfig {
         applicationId = "com.masdien.musemulti"
         // API 28 = batas bawah WebView.setDataDirectorySuffix().
