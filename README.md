@@ -14,9 +14,9 @@ Ambil APK terbaru di halaman Releases:
 
 **[Halaman Releases](https://github.com/sansandyy162-stack/muse-multi-account/releases)**
 
-Versi terbaru saat ini **v0.14**, link langsung:
+Versi terbaru saat ini **v0.15**, link langsung:
 
-**[Download v0.14](https://github.com/sansandyy162-stack/muse-multi-account/releases/download/v0.14/MuseMultiAccount-v0.14.apk)**
+**[Download v0.15](https://github.com/sansandyy162-stack/muse-multi-account/releases/download/v0.15/MuseMultiAccount-v0.15.apk)**
 
 Cara pasang:
 
@@ -166,6 +166,10 @@ Itulah kenapa satu akun bisa tetap login walau akun lain dibuka.
   (judul = nama akun, isi = cuplikan jawaban, ketuk untuk membuka
   sesi akun itu). Enter di keyboard dikembalikan jadi baris baru,
   bukan kirim pesan.
+- **v0.15** — Icon launcher baru: gambar logo kiriman user (ungu /
+  biru / oranye + cincin). Latar icon disamakan dengan warna sudut
+  gambar (#01011E) supaya menyatu; gambar foreground diinset 85%
+  supaya cincinnya tidak terpotong mask lingkaran launcher.
 
 ## Buat yang mau ngoprek
 

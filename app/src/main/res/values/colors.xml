@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="ic_launcher_background">#111111</color>
+    <!-- Latar icon launcher: disamakan dengan warna sudut gambar icon
+         (biru gelap #01011E) supaya foreground menyatu tanpa garis. -->
+    <color name="ic_launcher_background">#01011E</color>
 
     <!-- Palet UI v0.5: gelap, modern -->
     <color name="app_background">#0F1014</color>
