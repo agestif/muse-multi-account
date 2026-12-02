@@ -2,9 +2,11 @@ package com.masdien.musemulti
 
 import android.app.AlertDialog
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Bundle
 import android.util.TypedValue
 import android.view.Gravity
@@ -16,6 +18,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 
 /**
@@ -32,6 +35,22 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Izin notifikasi (Android 13+): tanpa ini, notif "Muse
+        // selesai menjawab" tidak tampil. Diminta sekali di awal;
+        // kalau ditolak, aplikasi tetap jalan normal, cuma tidak
+        // ada notif. Izin bisa dihidupkan lagi dari Pengaturan HP.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(
+                this,
+                android.Manifest.permission.POST_NOTIFICATIONS,
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            ActivityCompat.requestPermissions(
+                this,
+                arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),
+                REQUEST_POST_NOTIFICATIONS,
+            )
+        }
         listLayout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
@@ -316,5 +335,9 @@ class MainActivity : AppCompatActivity() {
             addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
         }
         startActivity(intent)
+    }
+
+    companion object {
+        private const val REQUEST_POST_NOTIFICATIONS = 3001
     }
 }

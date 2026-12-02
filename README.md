@@ -14,9 +14,9 @@ Ambil APK terbaru di halaman Releases:
 
 **[Halaman Releases](https://github.com/sansandyy162-stack/muse-multi-account/releases)**
 
-Versi terbaru saat ini **v0.13**, link langsung:
+Versi terbaru saat ini **v0.14**, link langsung:
 
-**[Download v0.13](https://github.com/sansandyy162-stack/muse-multi-account/releases/download/v0.13/MuseMultiAccount-v0.13.apk)**
+**[Download v0.14](https://github.com/sansandyy162-stack/muse-multi-account/releases/download/v0.14/MuseMultiAccount-v0.14.apk)**
 
 Cara pasang:
 
@@ -44,8 +44,12 @@ Syarat: Android 9 ke atas. Ukuran APK sekitar 6 MB.
 - **Hapus akun dari menu utama.** Ketuk tombol × di kartu akun.
   Sesi login akun itu ikut terhapus, dan tidak bisa dibatalkan.
   Slot yang kosong bisa dipakai akun baru.
-- **Enter mengirim pesan.** Di keyboard, Enter langsung mengirim
-  pesan; Shift+Enter tetap bikin baris baru.
+- **Enter = baris baru.** Di keyboard, Enter pindah ke baris baru,
+  bukan mengirim pesan. Pesan dikirim lewat tombol kirim di layar.
+- **Notifikasi saat Muse selesai menjawab.** Kalau Muse di salah
+  satu akun selesai menjawab perintahmu, muncul notifikasi dengan
+  nama akun itu (misal judulnya "Dhy", isinya cuplikan jawaban).
+  Ketuk notifikasi untuk langsung membuka sesi akun itu.
 - **Tombol + bisa kirim file.** Lampiran dari chat bisa di-upload
   dari HP.
 - **Download file apa saja.** File dari Muse — termasuk lampiran
@@ -78,6 +82,27 @@ simpan.
 
 Di menu utama, ketuk tombol **×** di kartu akun, lalu konfirmasi.
 Akun dan sesi loginnya ikut terhapus. Tidak ada tombol undo.
+
+### Notifikasi "Muse selesai menjawab"
+
+Tidak perlu diatur apa-apa. Begitu Muse selesai menjawab di akun
+mana pun, muncul notifikasi: judulnya nama akun (misal "Dhy"),
+isinya cuplikan awal jawabannya. Kalau cuplikan tidak ketemu,
+isinya "Muse selesai menjawab".
+
+- Notifikasi cuma muncul kalau sesi akun itu **tidak sedang dibuka**
+  — kalau kamu sedang melihat jawabannya langsung, tidak ada notif.
+- Ketuk notifikasi untuk membuka sesi akun itu.
+- Tiap akun punya notifikasinya sendiri-sendiri, jadi notif Dhy
+  dan Myon tidak saling menimpa.
+- Di Android 13 ke atas, aplikasi minta izin notifikasi sekali saat
+  pertama dibuka. Kalau ditolak, aplikasi tetap jalan, cuma tidak
+  ada notif — izinnya bisa dihidupkan lagi dari Pengaturan HP.
+
+Jujur saja: deteksi "selesai"-nya menebak dari tombol Stop di
+halaman muse.ai (tombol itu cuma ada selama Muse masih menjawab).
+Kalau Muse mengubah tampilan halamannya, deteksi bisa gagal dan
+notif tidak muncul. Aplikasi tetap jalan normal.
 
 ## Penting: kalau update dari v0.10 ke bawah
 
@@ -115,6 +140,9 @@ Itulah kenapa satu akun bisa tetap login walau akun lain dibuka.
   jadi file ratusan MB bisa terasa lambat.
 - **Enter kirim pesan itu best-effort.** Kalau muse.ai mengubah
   tombol kirimnya, fitur ini perlu disesuaikan lagi.
+- **Notifikasi juga best-effort.** Deteksinya mengawasi tombol Stop
+  di halaman muse.ai; kalau tampilan halaman berubah, notif bisa
+  tidak muncul.
 
 ## Yang berubah di tiap versi
 
@@ -130,9 +158,14 @@ Itulah kenapa satu akun bisa tetap login walau akun lain dibuka.
 - **v0.10** — Download file ke folder Downloads.
 - **v0.11** — Enter kirim pesan, tombol + bisa attach file, dan
   build memakai kunci penanda tetap (update tidak reset sesi).
+  (Perilaku Enter dibatalkan di v0.14: Enter kembali jadi baris baru.)
 - **v0.12** — Tombol pindah akun bisa di-drag ke mana saja.
 - **v0.13** — Download file apa saja, termasuk lampiran chat
   (link blob: dan data:).
+- **v0.14** — Notifikasi saat Muse selesai menjawab, per akun
+  (judul = nama akun, isi = cuplikan jawaban, ketuk untuk membuka
+  sesi akun itu). Enter di keyboard dikembalikan jadi baris baru,
+  bukan kirim pesan.
 
 ## Buat yang mau ngoprek
 

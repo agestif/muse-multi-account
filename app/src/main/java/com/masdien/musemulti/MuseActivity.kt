@@ -59,6 +59,15 @@ import kotlin.math.abs
  * DownloadListener meneruskan file ke DownloadManager Android —
  * tersimpan di folder Downloads publik, memakai cookie sesi akun
  * yang sedang dibuka (tiap proses punya CookieManager sendiri).
+ *
+ * Notifikasi (v0.14): saat Muse selesai menjawab di akun ini,
+ * aplikasi menampilkan notifikasi dengan nama akun — ketuk untuk
+ * membuka sesi akun itu. Deteksi "selesai" mengawasi tombol Stop
+ * di halaman (best-effort, lihat NOTIFY_JS). Kalau sesi ini sedang
+ * dibuka, notif dilewati karena user sudah melihat jawabannya.
+ *
+ * Enter di keyboard = baris baru (v0.14; v0.11–v0.13 Enter malah
+ * mengirim pesan). Pesan dikirim lewat tombol kirim di layar.
  */
 open class MuseActivity : AppCompatActivity() {
 
@@ -79,6 +88,10 @@ open class MuseActivity : AppCompatActivity() {
     /** Callback file chooser yang menunggu hasil pemilih file. */
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
 
+    /** True saat sesi ini sedang tampil di depan (dipakai NotifyBridge:
+     * kalau user sedang melihat sesi ini, tidak perlu notif). */
+    private var isForeground = false
+
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -92,14 +105,18 @@ open class MuseActivity : AppCompatActivity() {
             webViewClient = object : WebViewClient() {
                 override fun onPageFinished(view: WebView, url: String) {
                     super.onPageFinished(view, url)
-                    // Enter di keyboard kirim pesan (bukan newline).
-                    // Di-inject sekali per dokumen; listener-nya menempel
-                    // di document jadi tetap jalan walau muse.ai pindah
-                    // halaman ala SPA.
-                    view.evaluateJavascript(ENTER_SEND_JS, null)
+                    // Enter di keyboard = baris baru (bukan kirim
+                    // pesan). Di-inject sekali per dokumen; listener-
+                    // nya menempel di document jadi tetap jalan
+                    // walau muse.ai pindah halaman ala SPA.
+                    view.evaluateJavascript(ENTER_NEWLINE_JS, null)
                     // Penangkap klik link download blob: + pengirim isi
                     // file ke aplikasi (lihat DOWNLOAD_BRIDGE_JS).
                     view.evaluateJavascript(DOWNLOAD_BRIDGE_JS, null)
+                    // Pengawas jawaban Muse: saat Muse selesai
+                    // menjawab, bridge "MuseNotifyBridge" dipanggil
+                    // (lihat NOTIFY_JS).
+                    view.evaluateJavascript(NOTIFY_JS, null)
                 }
             }
             webChromeClient = object : WebChromeClient() {
@@ -139,6 +156,9 @@ open class MuseActivity : AppCompatActivity() {
             // bisa mengambil URL seperti itu, jadi isi file dikirim
             // lewat sini sebagai base64 lalu disimpan ke Downloads.
             addJavascriptInterface(DownloadBridge(), "MuseDownloadBridge")
+            // Bridge untuk notif "Muse selesai menjawab" (lihat
+            // NOTIFY_JS + NotifyBridge).
+            addJavascriptInterface(NotifyBridge(), "MuseNotifyBridge")
             loadUrl("https://muse.ai")
         }
 
@@ -271,6 +291,7 @@ open class MuseActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        isForeground = true
         // Kalau akun ini sudah dihapus dari menu utama selagi sesinya
         // masih kebuka di belakang, tutup sesi ini — jangan biarkan
         // akun yang sudah dihapus tetap bisa dibuka.
@@ -295,6 +316,7 @@ open class MuseActivity : AppCompatActivity() {
 
     override fun onPause() {
         super.onPause()
+        isForeground = false
         // Simpan cookie ke disk setiap kali sesi ditinggalkan, supaya
         // login tidak hilang kalau proses dimatikan Android.
         CookieManager.getInstance().flush()
@@ -494,6 +516,37 @@ open class MuseActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * Dipanggil halaman web lewat JavascriptInterface "MuseNotifyBridge"
+     * saat Muse selesai menjawab (lihat NOTIFY_JS). Berjalan di thread
+     * background — NotificationManager boleh dipanggil dari thread
+     * mana saja. Kalau sesi ini sedang dibuka (foreground), user
+     * sudah melihat jawabannya, jadi notif dilewati.
+     */
+    private inner class NotifyBridge {
+        @JavascriptInterface
+        fun onReplyFinished(snippet: String) {
+            if (isForeground) return
+            val slotIndex =
+                AccountRegistry.slots.indexOfFirst {
+                    it.activity == this@MuseActivity::class.java
+                }
+            if (slotIndex < 0) return
+            val name = AccountStore.load(this@MuseActivity)
+                .firstOrNull { (slotId, _) ->
+                    AccountRegistry.slotById(slotId)?.activity ==
+                        this@MuseActivity::class.java
+                }?.second ?: "Muse"
+            NotificationHelper.notifyReplyDone(
+                this@MuseActivity,
+                name,
+                slotIndex,
+                snippet.trim(),
+                this@MuseActivity::class.java,
+            )
+        }
+    }
+
     /** Simpan byte ke folder Downloads publik. Android 10+ pakai
      * MediaStore (tanpa izin); Android 9 tulis langsung ke file
      * (butuh izin tulis — kalau belum ada, tulisnya gagal). */
@@ -596,54 +649,108 @@ open class MuseActivity : AppCompatActivity() {
         private const val KEY_POS_Y_FRAC = "y_frac"
 
         /**
-         * Enter di keyboard kirim pesan, Shift+Enter tetap newline.
-         * muse.ai versi web tidak mengirim pesan pakai Enter, jadi
-         * script ini menangkap Enter polos di kolom ketik lalu
-         * mengeklik tombol kirim. Tombol dicari dari yang paling
-         * spesifik (aria-label Send/Kirim) sampai yang paling umum
-         * (type=submit); kalau tidak ketemu, Enter dibiarkan apa
-         * adanya (newline) — tidak lebih buruk dari sebelumnya.
-         * Best-effort: struktur halaman muse.ai tidak didokumentasi-
-         * kan, jadi kalau muse.ai mengubah label tombolnya, script
-         * ini perlu disesuaikan lagi.
+         * Enter di keyboard = baris baru (bukan kirim pesan).
+         * v0.11–v0.13 Enter malah mengirim pesan; atas permintaan
+         * user (2 Des) Enter dikembalikan ke perilaku normal:
+         * pindah baris. Pesan dikirim lewat tombol kirim di layar.
+         *
+         * muse.ai versi web memang mengirim pesan pakai Enter, jadi
+         * script ini menangkap Enter polos di kolom ketik (capture
+         * phase, sebelum handler halaman) lalu menyisipkan newline
+         * di posisi kursor. Dibatasi ke textarea + contenteditable
+         * (kolom chat) supaya Enter di kolom lain (misal kolom cari)
+         * tidak ikut diubah. Shift+Enter juga tetap newline
+         * (perilaku bawaan). Best-effort: struktur halaman muse.ai
+         * tidak didokumentasikan.
          */
-        private const val ENTER_SEND_JS = """
+        private const val ENTER_NEWLINE_JS = """
             (function() {
-              if (window.__museEnterSend) return;
-              window.__museEnterSend = true;
+              if (window.__museEnterNewline) return;
+              window.__museEnterNewline = true;
               function isComposer(el) {
                 if (!el) return false;
                 var tag = (el.tagName || '').toLowerCase();
                 if (tag === 'textarea') return true;
                 if (el.isContentEditable) return true;
-                if (tag === 'input') {
-                  var t = (el.type || '').toLowerCase();
-                  return t === 'text' || t === 'search' || t === '';
-                }
                 return false;
               }
-              function findSendButton() {
-                var sels = [
-                  'button[aria-label*="Send" i]',
-                  'button[aria-label*="Kirim" i]',
-                  'button[type="submit"]'
-                ];
-                for (var i = 0; i < sels.length; i++) {
-                  var b = document.querySelector(sels[i]);
-                  if (b && !b.disabled) return b;
+              function insertNewline(el) {
+                try {
+                  if (document.execCommand('insertText', false, '\n')) return;
+                } catch (e) {}
+                if (typeof el.selectionStart === 'number') {
+                  var s = el.selectionStart, e2 = el.selectionEnd;
+                  el.setRangeText('\n', s, e2, 'end');
+                  el.dispatchEvent(new Event('input', {bubbles:true}));
                 }
-                return null;
               }
               document.addEventListener('keydown', function(e) {
                 if (e.key !== 'Enter' || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
                 if (!isComposer(e.target)) return;
-                var btn = findSendButton();
-                if (btn) {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  btn.click();
-                }
+                e.preventDefault();
+                e.stopPropagation();
+                insertNewline(e.target);
               }, true);
+            })();
+        """
+
+        /**
+         * Notifikasi "Muse selesai menjawab" (v0.14).
+         *
+         * Cara kerja: halaman muse.ai menampilkan tombol Stop selama
+         * Muse masih menjawab. Script ini mengawasi tombol itu —
+         * saat tombol Stop hilang setelah sebelumnya ada, berarti
+         * jawabannya selesai, lalu bridge "MuseNotifyBridge"
+         * dipanggil dengan cuplikan baris pertama jawaban (maksimal
+         * 140 karakter; string kosong kalau tidak ketemu). Aplikasi
+         * menampilkan notifikasi dengan nama akun ini.
+         *
+         * Pengawasnya MutationObserver di body + pengecekan ulang
+         * tiap 1,5 detik (jaga-jaga kalau perubahannya tidak memicu
+         * observer). Best-effort: struktur halaman muse.ai tidak
+         * didokumentasikan. Kalau muse.ai mengubah tombol Stop-nya,
+         * deteksinya bisa gagal dan notif tidak muncul (aplikasi
+         * tetap jalan normal).
+         */
+        private const val NOTIFY_JS = """
+            (function() {
+              if (window.__museNotifyBridge) return;
+              window.__museNotifyBridge = true;
+              var generating = false;
+              function stopPresent() {
+                return !!document.querySelector(
+                  'button[aria-label*="Stop" i],' +
+                  'button[aria-label*="Berhenti" i],' +
+                  'button[title*="Stop" i]');
+              }
+              function lastReplyText() {
+                var sels = [
+                  '[data-message-author-role="assistant"]',
+                  '[data-role="assistant"]',
+                  '[class*="assistant"]'
+                ];
+                for (var i = 0; i < sels.length; i++) {
+                  var els = document.querySelectorAll(sels[i]);
+                  for (var j = els.length - 1; j >= 0; j--) {
+                    var t = (els[j].innerText || '').replace(/\s+/g, ' ').trim();
+                    if (t.length > 10) return t.slice(0, 140);
+                  }
+                }
+                return '';
+              }
+              function check() {
+                var now = stopPresent();
+                if (generating && !now) {
+                  generating = false;
+                  try { window.MuseNotifyBridge.onReplyFinished(lastReplyText()); } catch (e) {}
+                } else if (now) {
+                  generating = true;
+                }
+              }
+              new MutationObserver(check).observe(document.body, {
+                childList: true, subtree: true, characterData: true
+              });
+              setInterval(check, 1500);
             })();
         """
 

@@ -8,6 +8,10 @@
     <uses-permission
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="28" />
+    <!-- Notifikasi "Muse selesai menjawab" (v0.14). Android 13+
+         butuh izin runtime — diminta saat aplikasi pertama dibuka;
+         kalau ditolak, aplikasi tetap jalan, cuma tidak ada notif. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
         android:name=".MuseApplication"
