@@ -440,45 +440,6 @@ class MainActivity : AppCompatActivity() {
         ).apply { topMargin = dp(8) }
         listLayout.addView(addButton, addParams)
 
-        // Diagnostik notifikasi (v0.16): kirim satu notifikasi tes
-        // langsung, tanpa nunggu Muse selesai menjawab. Kalau tes ini
-        // muncul, berarti izin + channel notifikasi beres dan masalahnya
-        // ada di deteksi tombol Stop di halaman muse.ai. Kalau tes ini
-        // TIDAK muncul, berarti izin notifikasi mati — hidupkan di
-        // Settings → Aplikasi → Muse Multi → Notifikasi.
-        val testNotifButton = Button(this).apply {
-            text = "🔔 Tes notifikasi"
-            isAllCaps = false
-            textSize = 14f
-            setTextColor(Color.WHITE)
-            background = ContextCompat.getDrawable(context, R.drawable.bg_add_button)
-            setPadding(0, dp(12), 0, dp(12))
-            setOnClickListener {
-                val first = AccountStore.load(this@MainActivity).firstOrNull()
-                val slot = first?.let { AccountRegistry.slotById(it.first) }
-                    ?: AccountRegistry.slots[0]
-                val slotIndex = AccountRegistry.slots.indexOf(slot)
-                val name = first?.second ?: slot.defaultName
-                NotificationHelper.notifyReplyDone(
-                    this@MainActivity,
-                    name,
-                    slotIndex,
-                    "Ini notifikasi tes — kalau ini muncul, izin notifikasi beres.",
-                    slot.activity,
-                )
-                Toast.makeText(
-                    this@MainActivity,
-                    "Notifikasi tes dikirim. Kalau tidak muncul, cek Settings → Aplikasi → Muse Multi → Notifikasi.",
-                    Toast.LENGTH_LONG,
-                ).show()
-            }
-        }
-        val testNotifParams = LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT,
-        ).apply { topMargin = dp(8) }
-        listLayout.addView(testNotifButton, testNotifParams)
-
         // Periksa update manual (v0.21): memaksa cek ke GitHub.
         // Hasil: toast "Update tersedia vX.XX" / "Sudah versi terbaru";
         // gagal (offline) = diam, sesuai spek.
