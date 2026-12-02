@@ -695,33 +695,62 @@ open class MuseActivity : AppCompatActivity() {
         """
 
         /**
-         * Notifikasi "Muse selesai menjawab" (v0.14).
+         * Notifikasi "Muse selesai menjawab" (v0.14, diperkuat v0.16).
          *
-         * Cara kerja: halaman muse.ai menampilkan tombol Stop selama
-         * Muse masih menjawab. Script ini mengawasi tombol itu —
-         * saat tombol Stop hilang setelah sebelumnya ada, berarti
-         * jawabannya selesai, lalu bridge "MuseNotifyBridge"
-         * dipanggil dengan cuplikan baris pertama jawaban (maksimal
-         * 140 karakter; string kosong kalau tidak ketemu). Aplikasi
-         * menampilkan notifikasi dengan nama akun ini.
+         * Dua sinyal, supaya notif tidak hilang kalau muse.ai mengubah
+         * satu bagiannya:
          *
-         * Pengawasnya MutationObserver di body + pengecekan ulang
-         * tiap 1,5 detik (jaga-jaga kalau perubahannya tidak memicu
-         * observer). Best-effort: struktur halaman muse.ai tidak
-         * didokumentasikan. Kalau muse.ai mengubah tombol Stop-nya,
-         * deteksinya bisa gagal dan notif tidak muncul (aplikasi
-         * tetap jalan normal).
+         * 1. Tombol Stop (utama): halaman menampilkan kontrol Stop selama
+         *    Muse menjawab; saat kontrol itu hilang setelah sebelumnya
+         *    ada, jawaban selesai. Selector sengaja lebar — elemen apa
+         *    saja (bukan cuma <button>), aria-label/title berisi
+         *    Stop/Berhenti/Hentikan, atau teks tombolnya persis
+         *    Stop/Berhenti/Hentikan/"Stop generating"/"Batalkan".
+         *    v0.14 cuma cocok <button> dengan aria-label/title
+         *    Stop/Berhenti — di HP user ternyata tidak pernah cocok,
+         *    notif tidak pernah muncul padahal JS injeksi jalan
+         *    (Enter jadi baris baru terbukti).
+         * 2. Stabilisasi teks (cadangan): teks balasan asisten terakhir
+         *    tumbuh saat streaming lalu berhenti berubah ~3 detik
+         *    (2x cek 1,5 detik) — dianggap selesai. Dipakai kalau tombol
+         *    Stop tidak pernah terdeteksi. Teks harus tumbuh di 2 cek
+         *    berurutan baru dianggap streaming (supaya render malas
+         *    balasan lama tidak dikira balasan baru); cek pertama cuma
+         *    mencatat panjang teks awal.
+         *
+         * Pengawasnya MutationObserver di body + pengecekan ulang tiap
+         * 1,5 detik. Best-effort: struktur halaman muse.ai tidak
+         * didokumentasikan.
          */
         private const val NOTIFY_JS = """
             (function() {
               if (window.__museNotifyBridge) return;
               window.__museNotifyBridge = true;
               var generating = false;
+              var stopSeen = false;
+              var lastLen = 0;
+              var stableChecks = 0;
+              var growthChecks = 0;
+              var initialized = false;
               function stopPresent() {
-                return !!document.querySelector(
-                  'button[aria-label*="Stop" i],' +
-                  'button[aria-label*="Berhenti" i],' +
-                  'button[title*="Stop" i]');
+                var sels = [
+                  '[aria-label*="Stop" i]',
+                  '[aria-label*="Berhenti" i]',
+                  '[aria-label*="Hentikan" i]',
+                  '[title*="Stop" i]',
+                  '[title*="Berhenti" i]',
+                  '[title*="Hentikan" i]'
+                ];
+                for (var i = 0; i < sels.length; i++) {
+                  if (document.querySelector(sels[i])) return true;
+                }
+                var els = document.querySelectorAll('button, [role="button"]');
+                for (var j = 0; j < els.length; j++) {
+                  var t = (els[j].innerText || '').trim().toLowerCase();
+                  if (t === 'stop' || t === 'berhenti' || t === 'hentikan' ||
+                      t === 'stop generating' || t === 'batalkan') return true;
+                }
+                return false;
               }
               function lastReplyText() {
                 var sels = [
@@ -733,18 +762,51 @@ open class MuseActivity : AppCompatActivity() {
                   var els = document.querySelectorAll(sels[i]);
                   for (var j = els.length - 1; j >= 0; j--) {
                     var t = (els[j].innerText || '').replace(/\s+/g, ' ').trim();
-                    if (t.length > 10) return t.slice(0, 140);
+                    if (t.length > 10) return t;
                   }
                 }
                 return '';
               }
+              function finish() {
+                generating = false;
+                stopSeen = false;
+                stableChecks = 0;
+                growthChecks = 0;
+                lastLen = 0;
+                try { window.MuseNotifyBridge.onReplyFinished(lastReplyText().slice(0, 140)); } catch (e) {}
+              }
               function check() {
-                var now = stopPresent();
-                if (generating && !now) {
-                  generating = false;
-                  try { window.MuseNotifyBridge.onReplyFinished(lastReplyText()); } catch (e) {}
-                } else if (now) {
+                var stop = stopPresent();
+                var len = lastReplyText().length;
+                if (!initialized) {
+                  initialized = true;
+                  lastLen = len;
+                  if (stop) { stopSeen = true; generating = true; }
+                  return;
+                }
+                if (stop) {
+                  stopSeen = true;
                   generating = true;
+                  stableChecks = 0;
+                  growthChecks = 0;
+                  lastLen = len;
+                  return;
+                }
+                if (len > lastLen) {
+                  growthChecks++;
+                  lastLen = len;
+                  stableChecks = 0;
+                  if (growthChecks >= 2) generating = true;
+                  return;
+                }
+                if (generating) {
+                  if (stopSeen) { finish(); return; }
+                  if (len > 0) {
+                    stableChecks++;
+                    if (stableChecks >= 2) finish();
+                  }
+                } else {
+                  growthChecks = 0;
                 }
               }
               new MutationObserver(check).observe(document.body, {
