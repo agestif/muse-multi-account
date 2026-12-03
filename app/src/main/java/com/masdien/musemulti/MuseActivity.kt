@@ -884,44 +884,43 @@ open class MuseActivity : AppCompatActivity() {
         const val USAGE_URL = "https://muse.ai/settings/usage"
 
         /**
-         * Pembaca meter token (v0.24, ditulis ulang dari v0.23).
+         * Pembaca meter token (v0.27, ditulis ulang dari v0.26).
          *
          * KOREKSI USER 3 Des: meter token BUKAN di URL tersendiri —
          * dia ada di dalam dialog Settings > General/Umum (panel
          * Usage di dalam SPA muse.ai). v0.23 salah alamat karena
          * membuka "https://muse.ai/settings/usage" langsung.
-         * v0.24 meniru pendekatan Windows v1.1.0 yang sudah benar:
-         * TOKEN_JS memandu klik tombol Settings/Pengaturan lalu tab
-         * General/Umum, dan memindai panel Usage saat muncul.
          *
          * Muse TIDAK punya API publik untuk sisa token — satu-satunya
          * sumber adalah panel Usage di dalam sesi login akun itu.
-         * Ekstraksi fokus ke blok sekitar kata "Usage" pertama
-         * (bukan seluruh halaman, supaya isi chat biasa tidak ikut
-         * terbaca): "% used" → sisa = 100 - terpakai; "% remaining"
-         * langsung; deteksi unlimited; teks reset; token tambahan;
-         * plan (Free/Power/Maximum). Scan berkala 5 detik +
-         * MutationObserver (throttle 2 detik). Dedupe: bridge hanya
-         * dipanggil kalau nilai berubah. Kalau tidak ada yang cocok,
-         * script diam — dashboard menampilkan "belum terbaca".
          *
-         * v0.25 (bug "tdk menju halaman umum", user 3 Des + screenshot
-         * Settings asli): findClickable v0.24 HANYA membaca innerText
-         * persis — tombol Settings di chat kemungkinan tombol ikon
-         * gerigi tanpa teks, jadi tidak pernah ketemu. Sekarang
-         * findButton memeriksa innerText + aria-label + title +
-         * data-testid + id + class, dengan 3 tingkat kecocokan dan
-         * jalur darurat lewat menu profil/avatar. Race pemicu juga
-         * diperbaiki di Kotlin (retry sampai fungsi ada).
-         *
-         * v0.26 (user 3 Des: "hapus juga button muat ulang" + screenshot
-         * layar chat): halaman chat punya hamburger ☰ di pojok kiri
-         * atas dan ≡ di bottom-nav — Settings kemungkinan ada di balik
-         * salah satu drawer/menu itu. Urutan pencarian langkah-0 kini:
-         * (a) tombol Settings langsung, (b) tombol hamburger →
-         * cari Settings di drawer (satu klik per tombol, tombol yang
-         * sudah diklik ditandai supaya tidak toggle-tutup), (c)
-         * profil/avatar. Watchdog 30 detik + toast v0.25 tidak diubah.
+         * v0.27 (user 3 Des: "masih belum bisa cek token", rujuk
+         * proyek referensi MusangAPI — TEKNIKNYA dipelajari, kode
+         * ditulis ulang sendiri, bukan salinan): tiga perbaikan
+         * utama. (1) Pintu masuk Settings kini tombol "more" di
+         * dock bawah (data-testid hatch-dock-more) DULUAN, lalu
+         * tombol yang aria-label-nya persis Settings/設定/设置,
+         * baru cara lama (teks/ikon gerigi/hamburger/profil) —
+         * v0.24–v0.26 tidak pernah menargetkan dock-more, itu
+         * kemungkinan besar penyebab gagal di HP user. (2) Item
+         * Settings di dalam menu dicocokkan per anak span/div,
+         * karena teksnya membawa akhiran shortcut (mis.
+         * "設定Ctrl+,"). (3) Pembacaan Usage diambil dari
+         * DIALOG-nya saja ([role=dialog]/[aria-modal=true] yang
+         * terlihat), dibatasi baris "Usage" sampai "Language":
+         * persen mingguan dari baris sebelum "Additional tokens",
+         * persen + "(... left)" token tambahan dari baris
+         * sesudahnya. Klik dua cara (el.click() dulu, fallback
+         * event mouse sintetis di titik tengah — WebView tidak
+         * punya CDP). Tiap langkah ditunggu polling interval
+         * pendek + timeout sendiri (8/6/5/10 detik, total
+         * ~29 detik, masih di dalam watchdog 30 detik); kalau
+         * gagal total, menu/dialog sisa ditutup dengan Escape.
+         * Tetap dipertahankan: toast "Membuka Settings…",
+         * watchdog 30 detik + pesan buka manual (Kotlin), scan
+         * berkala + MutationObserver (throttle 2 detik), dedupe
+         * bridge, dukungan "Terpakai 74%", dan "belum terbaca"
+         * tanpa angka tebakan.
          */
         private const val TOKEN_JS = """
             (function() {
@@ -929,75 +928,333 @@ open class MuseActivity : AppCompatActivity() {
               window.__museTokenReader = true;
               var lastSentKey = '';
               var checkRequested = false;
-              var autoOpenStep = 0;
-              var autoOpenTries = 0;
-              var menuTried = false;
-              var MAX_AUTO_OPEN_TRIES = 14;
+              var phase = 0;
+              var phaseStart = 0;
+              var phaseDeadline = 0;
+              var phaseClicked = false;
+              var phaseRetried = false;
+              var phaseEl = null;
+              var burgerTried = false;
+              var profileTried = false;
+              var ENTRY_MS = 8000;
+              var MENU_MS = 6000;
+              var GENERAL_MS = 5000;
+              var DIALOG_MS = 10000;
+              function now() { return Date.now(); }
               function clean(s, max) {
                 return String(s || '').replace(/\s+/g, ' ').trim().slice(0, max || 120);
               }
-              function extractFromText(text) {
-                var t = String(text || '');
-                if (!/usage|pemakaian/i.test(t)) return null;
-                if (!/token|remaining|sisa|left|used|terpakai|digunakan|kuota/i.test(t)) return null;
-                var idx = t.search(/usage|pemakaian/i);
-                var block = t.slice(idx, idx + 1600);
-                var unlimited = /unlimited/i.test(block);
-                var usedMatch = block.match(/(\d{1,3})\s*%\s*(used|terpakai|digunakan)/i);
-                var remainingMatch = block.match(/(\d{1,3})\s*%\s*(sisa|remaining|tersisa|left|remains)/i);
-                var usedPct = usedMatch ? parseInt(usedMatch[1], 10) : null;
-                var remainingPct = remainingMatch ? parseInt(remainingMatch[1], 10) : null;
-                // Urutan terbalik (UI Indonesia): "Terpakai 74%", "Sisa 26%".
-                if (usedPct === null) {
-                  var usedRev = block.match(/(used|terpakai|digunakan)[^\d\n]{0,20}(\d{1,3})\s*%/i);
-                  if (usedRev) usedPct = parseInt(usedRev[2], 10);
+              function visible(el) {
+                try {
+                  if (!el.getClientRects || el.getClientRects().length === 0) return false;
+                  var cs = getComputedStyle(el);
+                  if (cs && cs.visibility === 'hidden') return false;
+                  return true;
+                } catch (e) { return false; }
+              }
+              function attr(el, name) {
+                try { return el.getAttribute(name) || ''; } catch (e) { return ''; }
+              }
+              function signals(el) {
+                try {
+                  var parts = [
+                    el.innerText || '',
+                    attr(el, 'aria-label'),
+                    attr(el, 'title'),
+                    attr(el, 'data-testid'),
+                    el.id || '',
+                    (typeof el.className === 'string' ? el.className : '')
+                  ];
+                  return parts.join(' ').toLowerCase();
+                } catch (e) { return ''; }
+              }
+              // Satu klik, dua cara: el.click() dulu; kalau itu lempar error,
+              // kirim event mouse sintetis (mousedown + mouseup + click) di
+              // titik tengah elemen. WebView Android tidak punya CDP, jadi
+              // tidak ada klik koordinat asli — ini padanannya.
+              function press(el, syntheticOnly) {
+                if (!syntheticOnly) {
+                  try { el.click(); return true; } catch (e) {}
                 }
-                if (remainingPct === null) {
-                  var remRev = block.match(/(sisa|remaining|tersisa|left|remains)[^\d\n]{0,20}(\d{1,3})\s*%/i);
-                  if (remRev) remainingPct = parseInt(remRev[2], 10);
+                try {
+                  var r = el.getBoundingClientRect();
+                  var x = r.left + r.width / 2;
+                  var y = r.top + r.height / 2;
+                  var opts = { bubbles: true, cancelable: true, view: window, button: 0, clientX: x, clientY: y };
+                  el.dispatchEvent(new MouseEvent('mousedown', opts));
+                  el.dispatchEvent(new MouseEvent('mouseup', opts));
+                  el.dispatchEvent(new MouseEvent('click', opts));
+                  return true;
+                } catch (e) { return false; }
+              }
+              // Pintu masuk Settings, urutan prioritas (v0.27):
+              // 1) tombol "more" di dock bawah (data-testid hatch-dock-more) —
+              //    ini yang selama ini tidak pernah dicoba dan kemungkinan
+              //    besar penyebab gagal di HP user;
+              // 2) tombol yang aria-label-nya persis Settings / 設定 / 设置;
+              // 3) tombol berteks settings/pengaturan atau ikon gerigi (cara lama).
+              function findDockMore() {
+                try {
+                  var els = document.querySelectorAll('[data-testid="hatch-dock-more"]');
+                  for (var i = 0; i < els.length; i++) {
+                    if (visible(els[i])) return els[i];
+                  }
+                } catch (e) {}
+                return null;
+              }
+              function findAriaSettings() {
+                try {
+                  var els = document.querySelectorAll('button, [role="button"]');
+                  var labels = ['settings', '設定', '设置'];
+                  for (var i = 0; i < els.length; i++) {
+                    var el = els[i];
+                    if (!visible(el)) continue;
+                    var lab = attr(el, 'aria-label').trim().toLowerCase();
+                    if (labels.indexOf(lab) !== -1) return el;
+                  }
+                } catch (e) {}
+                return null;
+              }
+              function findTextSettings() {
+                try {
+                  var els = document.querySelectorAll('button, [role="button"], a, [role="menuitem"], [role="tab"]');
+                  var tiers = [
+                    /(^|[\s"'])(settings|pengaturan)([\s"']|$)/,
+                    /(settings|pengaturan)/,
+                    /(setting|gear)/
+                  ];
+                  for (var m = 0; m < tiers.length; m++) {
+                    for (var i = 0; i < els.length; i++) {
+                      var el = els[i];
+                      if (!visible(el)) continue;
+                      if (tiers[m].test(signals(el))) return el;
+                    }
+                  }
+                } catch (e) {}
+                return null;
+              }
+              function findEntryButton() {
+                return findDockMore() || findAriaSettings() || findTextSettings();
+              }
+              // Tombol menu hamburger (v0.26) — bukti screenshot user 3 Des:
+              // halaman chat punya hamburger di pojok kiri atas dan di
+              // bottom-nav; Settings kemungkinan ada di balik salah satu
+              // drawer/menu itu. Tombol yang sudah diklik sekali ditandai dan
+              // dilewati supaya tidak diklik berulang (toggle tutup).
+              function findBurger() {
+                try {
+                  var els = document.querySelectorAll('button, [role="button"], a, [role="menuitem"]');
+                  var matchers = [
+                    /(^|[\s"'])(menu|navigation|nav|sidebar|drawer|hamburger)([\s"']|$)/,
+                    /(menu|navigation|sidebar|drawer|hamburger)/
+                  ];
+                  for (var m = 0; m < matchers.length; m++) {
+                    for (var i = 0; i < els.length; i++) {
+                      var el = els[i];
+                      try { if (el.dataset && el.dataset.__museMenuTried) continue; } catch (e) {}
+                      if (!visible(el)) continue;
+                      if (!matchers[m].test(signals(el))) continue;
+                      return el;
+                    }
+                  }
+                } catch (e) {}
+                return null;
+              }
+              // Tombol menu profil/avatar — jalur darurat kalau tombol
+              // Settings tidak ketemu langsung.
+              function findProfile() {
+                try {
+                  var els = document.querySelectorAll('button, [role="button"], a, [role="menuitem"]');
+                  var tiers = [
+                    /(^|[\s"'])(profile|account|akun)([\s"']|$)/,
+                    /(profile|account|akun)/
+                  ];
+                  for (var m = 0; m < tiers.length; m++) {
+                    for (var i = 0; i < els.length; i++) {
+                      if (!visible(els[i])) continue;
+                      if (tiers[m].test(signals(els[i]))) return els[i];
+                    }
+                  }
+                } catch (e) {}
+                return null;
+              }
+              // Item "Settings" di dalam menu: teksnya bisa membawa akhiran
+              // shortcut (mis. "設定Ctrl+,") — jadi yang diperiksa teks elemen
+              // DAN teks tiap anak span/div-nya satu per satu, bukan hanya
+              // innerText utuh yang persis. Cari juga di dalam [role=menu].
+              var SETTINGS_LABELS = ['settings', '設定', '设置'];
+              function menuItemMatches(el) {
+                var own = '';
+                try { own = (el.textContent || '').trim().toLowerCase(); } catch (e) {}
+                if (SETTINGS_LABELS.indexOf(own) !== -1) return true;
+                try {
+                  var kids = el.querySelectorAll('span, div');
+                  for (var i = 0; i < kids.length; i++) {
+                    var t = (kids[i].textContent || '').trim().toLowerCase();
+                    if (SETTINGS_LABELS.indexOf(t) !== -1) return true;
+                  }
+                } catch (e) {}
+                return false;
+              }
+              function findMenuSettings() {
+                try {
+                  var items = document.querySelectorAll('[role="menuitem"]');
+                  for (var i = 0; i < items.length; i++) {
+                    if (visible(items[i]) && menuItemMatches(items[i])) return items[i];
+                  }
+                  var inner = document.querySelectorAll('[role="menu"] button, [role="menu"] span, [role="menu"] div');
+                  for (var j = 0; j < inner.length; j++) {
+                    if (visible(inner[j]) && menuItemMatches(inner[j])) return inner[j];
+                  }
+                } catch (e) {}
+                return null;
+              }
+              function findGeneralTab() {
+                try {
+                  var els = document.querySelectorAll('button, [role="button"], a, [role="tab"], [role="menuitem"]');
+                  var tiers = [
+                    /(^|[\s"'])(general|umum)([\s"']|$)/,
+                    /(general|umum)/
+                  ];
+                  for (var m = 0; m < tiers.length; m++) {
+                    for (var i = 0; i < els.length; i++) {
+                      if (!visible(els[i])) continue;
+                      if (tiers[m].test(signals(els[i]))) return els[i];
+                    }
+                  }
+                } catch (e) {}
+                return null;
+              }
+              // Dialog Settings yang sedang terlihat — SATU-SATUNYA sumber
+              // bacaan Usage (v0.27). Dulu scan membaca seluruh body, jadi
+              // teks chat biasa bisa ikut terbaca; sekarang hanya isi dialog.
+              function findDialog() {
+                try {
+                  var ds = document.querySelectorAll('[role="dialog"], [aria-modal="true"]');
+                  for (var i = 0; i < ds.length; i++) {
+                    if (visible(ds[i])) return ds[i];
+                  }
+                } catch (e) {}
+                return null;
+              }
+              function dialogText() {
+                var d = findDialog();
+                if (!d) return '';
+                try { return d.innerText || d.textContent || ''; } catch (e) { return ''; }
+              }
+              function toPct(s) {
+                var v = parseFloat(s);
+                if (isNaN(v) || v < 0 || v > 100) return null;
+                return v;
+              }
+              function usedPctOf(line) {
+                var m = line.match(/(\d{1,3}(?:\.\d+)?)\s*%\s*(used|terpakai|digunakan)\b/i);
+                if (m) return toPct(m[1]);
+                m = line.match(/(used|terpakai|digunakan)[^\d]{0,20}(\d{1,3}(?:\.\d+)?)\s*%/i);
+                if (m) return toPct(m[2]);
+                return null;
+              }
+              function remPctOf(line) {
+                var m = line.match(/(\d{1,3}(?:\.\d+)?)\s*%\s*(sisa|remaining|tersisa|left|remains)\b/i);
+                if (m) return toPct(m[1]);
+                m = line.match(/(sisa|remaining|tersisa|left|remains)[^\d]{0,20}(\d{1,3}(?:\.\d+)?)\s*%/i);
+                if (m) return toPct(m[2]);
+                return null;
+              }
+              // Parse teks dialog Usage, dibatasi dari baris "Usage" sampai
+              // baris "Language" supaya teks akun/profil di luar bagian itu
+              // tidak ikut terbaca. Persen mingguan diambil dari baris SEBELUM
+              // "Additional tokens"; persen + "(... left)" token tambahan dari
+              // baris SESUDAHNYA. Dukung urutan Indonesia ("Terpakai 74%").
+              function parseDialogText(text) {
+                var raw = String(text || '');
+                if (!/usage|pemakaian|penggunaan/i.test(raw)) return null;
+                var lines = [];
+                var parts = raw.split('\n');
+                for (var i = 0; i < parts.length; i++) {
+                  var ln = parts[i].replace(/\s+/g, ' ').trim();
+                  if (ln) lines.push(ln);
                 }
-                if (usedPct !== null && (usedPct < 0 || usedPct > 100)) usedPct = null;
-                if (remainingPct !== null && (remainingPct < 0 || remainingPct > 100)) remainingPct = null;
-                if (remainingPct === null && usedPct !== null) remainingPct = 100 - usedPct;
-                if (usedPct === null && remainingPct !== null) usedPct = 100 - remainingPct;
-                if (!unlimited && remainingPct === null) return null;
+                var start = 0;
+                for (var s = 0; s < lines.length; s++) {
+                  var l = lines[s].toLowerCase();
+                  if (l === 'usage' || l === 'pemakaian' || l === 'penggunaan') { start = s + 1; break; }
+                }
+                var end = lines.length;
+                for (var e = start; e < lines.length; e++) {
+                  var l2 = lines[e].toLowerCase();
+                  if (l2 === 'language' || l2 === 'bahasa' || l2 === '语言' || l2 === '語言') { end = e; break; }
+                }
+                var seg = lines.slice(start, end);
+                if (seg.length === 0) return null;
+                var joined = seg.join('\n');
+                if (!/token|remaining|sisa|left|used|terpakai|digunakan|kuota|unlimited/i.test(joined)) return null;
+                var plan = '';
+                for (var p = 0; p < seg.length; p++) {
+                  var pm = seg[p].match(/^(free|power|maximum)\s+plan$/i);
+                  if (pm) { plan = pm[1].charAt(0).toUpperCase() + pm[1].slice(1).toLowerCase(); break; }
+                }
+                var unlimited = /unlimited/i.test(joined);
                 var resetText = '';
-                var resetMatch =
-                  block.match(/week(?:ly)?\s+limit\s+resets?\s*(?:on|in|at)?\s*([^\n]{1,60})/i) ||
-                  block.match(/resets?\s*(?:on|in|at)?\s*([^\n]{1,60})/i) ||
-                  block.match(/reset\s*(?:pada|tanggal)?\s*:?\s*([^\n]{1,60})/i);
-                if (resetMatch) {
-                  var r = clean(resetMatch[1] || resetMatch[0], 60).replace(/^(on|in|at)\s+/i, '');
-                  r = r.split(/\.|Additional|Upgrade|Language|Appearance/i)[0].trim();
+                var rm = joined.match(/weekly\s+limit\s+resets?\s*(?:on|in|at)?\s*([^\n]{1,60})/i) ||
+                  joined.match(/batas\s+mingguan[^\n]*?(?:direset|reset)[^\n]*?(?:pada|tanggal)?\s*:?\s*([^\n]{1,60})/i) ||
+                  joined.match(/resets?\s*(?:on|in|at)?\s*([^\n]{1,60})/i) ||
+                  joined.match(/reset\s*(?:pada|tanggal)?\s*:?\s*([^\n]{1,60})/i);
+                if (rm) {
+                  var r = clean(rm[1] || rm[0], 60).replace(/^(on|in|at|pada|tanggal)\s+/i, '');
+                  r = r.split(/\.|Additional|Token tambahan|Upgrade|Language|Bahasa|Appearance/i)[0].trim();
                   if (r) resetText = 'Reset ' + r;
                 }
-                var additionalText = '';
-                var addMatch = block.match(/additional\s+tokens?[\s\S]{0,140}/i);
-                if (addMatch) {
-                  additionalText = clean(addMatch[0], 140)
-                    .split(/Never expires|Upgrade|Language|Appearance/i)[0]
-                    .trim();
+                var extraAt = seg.length;
+                for (var a = 0; a < seg.length; a++) {
+                  if (/^(additional|extra)\s+tokens/i.test(seg[a]) || /^token\s+tambahan/i.test(seg[a])) { extraAt = a; break; }
                 }
-                var plan = '';
-                var planMatch = block.match(/(free|power|maximum)\s*plan/i);
-                if (planMatch) plan = planMatch[1].charAt(0).toUpperCase() + planMatch[1].slice(1);
+                var usedPct = null;
+                var remainingPct = null;
+                for (var w = 0; w < extraAt; w++) {
+                  var u = usedPctOf(seg[w]);
+                  if (u !== null) { usedPct = u; break; }
+                  var rr = remPctOf(seg[w]);
+                  if (rr !== null) { remainingPct = rr; break; }
+                }
+                if (remainingPct === null && usedPct !== null) remainingPct = 100 - usedPct;
+                if (usedPct === null && remainingPct !== null) usedPct = 100 - remainingPct;
+                var extraUsed = null;
+                var extraLeft = '';
+                for (var x = extraAt; x < seg.length; x++) {
+                  var eu = usedPctOf(seg[x]);
+                  if (eu !== null) {
+                    extraUsed = eu;
+                    var lm = seg[x].match(/\(([^)]+)\)/);
+                    if (lm) extraLeft = clean(lm[1], 60);
+                    break;
+                  }
+                }
+                if (!unlimited && remainingPct === null) return null;
+                var additionalText = '';
+                if (extraAt < seg.length) {
+                  additionalText = clean(seg.slice(extraAt, extraAt + 3).join(' '), 140)
+                    .split(/Never expires|Upgrade|Language|Bahasa|Appearance/i)[0].trim();
+                  if (extraLeft && additionalText.indexOf(extraLeft) === -1) {
+                    additionalText = (additionalText + ' (' + extraLeft + ')').trim();
+                  }
+                }
                 return {
                   remainingPct: remainingPct,
                   usedPct: usedPct,
                   plan: plan,
                   resetText: resetText,
                   additionalText: additionalText,
+                  extraUsedPct: extraUsed,
                   unlimited: !!unlimited
                 };
               }
-              window.__museTokenExtract = extractFromText;
+              window.__museTokenExtract = parseDialogText;
               function scan() {
                 try {
-                  var body = document.body;
-                  if (!body) return false;
-                  var quick = body.textContent || '';
-                  if (!/usage|pemakaian/i.test(quick)) return false;
-                  var data = extractFromText(body.innerText || '');
+                  var txt = dialogText();
+                  if (!txt) return false;
+                  var data = parseDialogText(txt);
                   if (!data) return false;
                   var key = JSON.stringify([
                     data.remainingPct, data.usedPct, data.resetText,
@@ -1007,6 +1264,7 @@ open class MuseActivity : AppCompatActivity() {
                   lastSentKey = key;
                   var remaining = data.remainingPct;
                   if (remaining === null && data.unlimited) remaining = 100;
+                  if (remaining !== null) remaining = Math.round(remaining);
                   var extra = data.additionalText || '';
                   if (data.plan) extra = extra ? data.plan + ' plan \u2022 ' + extra : data.plan + ' plan';
                   if (data.unlimited) extra = extra ? 'Tanpa batas \u2022 ' + extra : 'Tanpa batas';
@@ -1018,171 +1276,132 @@ open class MuseActivity : AppCompatActivity() {
                   return false;
                 }
               }
-              /** Cari tombol interaktif dari beberapa sinyal (v0.25).
-               * BUG v0.24: findClickable HANYA membaca innerText yang
-               * persis "Settings"/"General". Tombol pembuka Settings di
-               * halaman chat muse.ai kemungkinan besar tombol IKON
-               * GERIGI tanpa teks (cuma aria-label/title) — tidak
-               * pernah ketemu, panduan macet di langkah 0 dan menyerah
-               * diam-diam (user: "tdk menju halaman umum"). Sekarang
-               * yang dicek: innerText + aria-label + title +
-               * data-testid + id + class. Elemen tersembunyi (ukuran
-               * 0x0) dilewati. */
-              function elSignals(el) {
+              // Gagal total: tutup sisa menu/dialog dengan Escape supaya UI
+              // tidak nyangkut setengah terbuka (menu drawer / dialog Settings
+              // ketinggalan buka di layar chat).
+              function dismissUi() {
                 try {
-                  var parts = [
-                    el.innerText || '',
-                    el.getAttribute('aria-label') || '',
-                    el.getAttribute('title') || '',
-                    el.getAttribute('data-testid') || '',
-                    el.id || '',
-                    (typeof el.className === 'string' ? el.className : '')
-                  ];
-                  return parts.join(' ').toLowerCase();
-                } catch (e) { return ''; }
-              }
-              function findButton(matchers) {
-                try {
-                  var els = document.querySelectorAll(
-                    'button, [role="button"], a, [role="menuitem"], [role="tab"], [role="option"]');
-                  for (var m = 0; m < matchers.length; m++) {
-                    for (var i = 0; i < els.length; i++) {
-                      var sig = elSignals(els[i]);
-                      if (!sig) continue;
-                      if (!matchers[m].test(sig)) continue;
-                      try {
-                        var r = els[i].getBoundingClientRect();
-                        if (r.width === 0 && r.height === 0) continue;
-                      } catch (e) {}
-                      return els[i];
-                    }
+                  for (var round = 0; round < 2; round++) {
+                    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true, cancelable: true }));
+                    document.dispatchEvent(new KeyboardEvent('keyup', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true, cancelable: true }));
                   }
                 } catch (e) {}
-                return null;
               }
-              /** Tombol menu profil/avatar — jalur darurat kalau tombol
-               * Settings tidak ketemu langsung (Settings bisa ada di
-               * dalam menu itu). Matcher generik "menu" sengaja TIDAK
-               * ada di sini (v0.26): tombol menu/hamburger sudah
-               * ditangani langkah tersendiri di bawah, dan mengkliknya
-               * dua kali bisa menutup drawer yang baru dibuka. */
-              function findProfileButton() {
-                return findButton([
-                  /(^|[\s"'])profile([\s"']|$)/,
-                  /(^|[\s"'])account([\s"']|$)/,
-                  /(^|[\s"'])akun([\s"']|$)/
-                ]);
+              function setPhase(p, timeoutMs) {
+                phase = p;
+                phaseStart = now();
+                phaseDeadline = phaseStart + timeoutMs;
+                phaseClicked = false;
+                phaseRetried = false;
+                phaseEl = null;
               }
-              /** Tombol menu hamburger (v0.26) — bukti screenshot user
-               * 3 Des: halaman chat punya hamburger ☰ di pojok kiri
-               * atas (dengan titik biru) dan ≡ di bottom-nav; Settings
-               * kemungkinan ada di balik salah satu drawer/menu itu.
-               * Dicocokkan dari aria-label/title/id/class yang
-               * mengandung menu/navigation/nav/sidebar/drawer/
-               * hamburger. Tombol yang sudah diklik sekali ditandai
-               * dan dilewati supaya tidak diklik berulang (toggle
-               * tutup). */
-              function findHamburgerButton() {
-                try {
-                  var els = document.querySelectorAll(
-                    'button, [role="button"], a, [role="menuitem"]');
-                  var matchers = [
-                    /(^|[\s"'])(menu|navigation|nav|sidebar|drawer|hamburger)([\s"']|$)/,
-                    /(menu|navigation|sidebar|drawer|hamburger)/
-                  ];
-                  for (var m = 0; m < matchers.length; m++) {
-                    for (var i = 0; i < els.length; i++) {
-                      var el = els[i];
-                      try { if (el.dataset && el.dataset.__museMenuTried) continue; } catch (e) {}
-                      var sig = elSignals(el);
-                      if (!sig) continue;
-                      if (!matchers[m].test(sig)) continue;
-                      try {
-                        var r = el.getBoundingClientRect();
-                        if (r.width === 0 && r.height === 0) continue;
-                      } catch (e) {}
-                      return el;
-                    }
-                  }
-                } catch (e) {}
-                return null;
-              }
-              function tryAutoOpen() {
+              // Mesin fase (v0.27): tiap langkah ditunggu dengan polling
+              // interval pendek + timeout sendiri, bukan hitungan tick kaku.
+              // 0 = cari + klik pintu masuk Settings (8 detik)
+              // 1 = cari + klik item Settings di menu (6 detik)
+              // 2 = cari + klik tab General/Umum (5 detik)
+              // 3 = tunggu dialog Usage terbaca (10 detik)
+              // Total terburuk ~29 detik — masih di dalam watchdog 30 detik.
+              function step() {
                 if (!checkRequested) return;
-                if (autoOpenTries >= MAX_AUTO_OPEN_TRIES) {
-                  checkRequested = false;
-                  return;
-                }
-                autoOpenTries++;
-                if (autoOpenStep === 0) {
-                  // (a) Tombol Settings langsung: 1) label persis,
-                  // 2) mengandung kata settings, 3) tombol ikon
-                  // gerigi (class/aria mengandung "setting"/"gear").
-                  var settingsBtn = findButton([
-                    /(^|[\s"'])(settings|pengaturan)([\s"']|$)/,
-                    /(settings|pengaturan)/,
-                    /(setting|gear)/
-                  ]);
-                  if (settingsBtn) {
-                    settingsBtn.click();
-                    autoOpenStep = 1;
+                var t = now();
+                if (phase === 0) {
+                  var entry = findEntryButton();
+                  if (entry) {
+                    if (!phaseClicked) {
+                      phaseClicked = true;
+                      phaseEl = entry;
+                      press(entry, false);
+                      return;
+                    }
+                    if (findMenuSettings() || findDialog() || findGeneralTab()) {
+                      setPhase(1, MENU_MS);
+                      return;
+                    }
+                    if (t >= phaseDeadline) {
+                      if (!phaseRetried && phaseEl) {
+                        phaseRetried = true;
+                        press(phaseEl, true);
+                        phaseDeadline = t + 2000;
+                        return;
+                      }
+                      setPhase(1, MENU_MS);
+                    }
                     return;
                   }
-                  // (b, v0.26) Setelah 2x gagal, coba tombol menu
-                  // hamburger — Settings kemungkinan ada di balik
-                  // drawer/sidebar (bukti screenshot user 3 Des: ☰
-                  // pojok kiri atas + ≡ bottom-nav). Satu klik per
-                  // tombol; tick berikutnya mencari Settings lagi di
-                  // dalam drawer yang sudah terbuka.
-                  if (autoOpenTries >= 3) {
-                    var burger = findHamburgerButton();
+                  if (!burgerTried && t - phaseStart > 3000) {
+                    var burger = findBurger();
                     if (burger) {
+                      burgerTried = true;
                       try { burger.dataset.__museMenuTried = '1'; } catch (e) {}
-                      burger.click();
+                      press(burger, false);
                       return;
                     }
                   }
-                  // (c) Setelah 6x gagal, coba buka menu profil/
-                  // avatar (v0.25) — Settings mungkin tersembunyi
-                  // di dalam menu itu.
-                  if (autoOpenTries >= 6 && !menuTried) {
-                    menuTried = true;
-                    var menuBtn = findProfileButton();
-                    if (menuBtn) menuBtn.click();
+                  if (!profileTried && t - phaseStart > 5000) {
+                    var prof = findProfile();
+                    if (prof) {
+                      profileTried = true;
+                      press(prof, false);
+                      return;
+                    }
                   }
-                } else if (autoOpenStep === 1) {
-                  var generalTab = findButton([
-                    /(^|[\s"'])(general|umum)([\s"']|$)/,
-                    /(general|umum)/
-                  ]);
-                  if (generalTab) {
-                    generalTab.click();
-                    autoOpenStep = 2;
+                  if (t >= phaseDeadline) {
+                    checkRequested = false;
+                    dismissUi();
                   }
+                  return;
+                }
+                if (phase === 1) {
+                  var item = findMenuSettings();
+                  if (item) {
+                    press(item, false);
+                    setPhase(2, GENERAL_MS);
+                    return;
+                  }
+                  if (findDialog() || findGeneralTab()) {
+                    setPhase(2, GENERAL_MS);
+                    return;
+                  }
+                  if (t >= phaseDeadline) setPhase(2, GENERAL_MS);
+                  return;
+                }
+                if (phase === 2) {
+                  var tab = findGeneralTab();
+                  if (tab) {
+                    press(tab, false);
+                    setPhase(3, DIALOG_MS);
+                    return;
+                  }
+                  if (t >= phaseDeadline) setPhase(3, DIALOG_MS);
+                  return;
+                }
+                if (t >= phaseDeadline) {
+                  checkRequested = false;
+                  dismissUi();
                 }
               }
               function tick() {
-                var found = scan();
-                if (found) {
+                if (scan()) {
                   checkRequested = false;
                   return;
                 }
-                if (checkRequested) tryAutoOpen();
+                if (checkRequested) step();
               }
               window.__museRequestTokenCheck = function() {
                 checkRequested = true;
-                autoOpenStep = 0;
-                autoOpenTries = 0;
-                menuTried = false;
+                burgerTried = false;
+                profileTried = false;
+                setPhase(0, ENTRY_MS);
                 tick();
               };
-              setInterval(tick, 5000);
+              setInterval(tick, 400);
               var lastObserverRun = 0;
               try {
                 new MutationObserver(function() {
-                  var now = Date.now();
-                  if (now - lastObserverRun < 2000) return;
-                  lastObserverRun = now;
+                  var n = Date.now();
+                  if (n - lastObserverRun < 2000) return;
+                  lastObserverRun = n;
                   scan();
                 }).observe(document.body, { childList: true, subtree: true, characterData: true });
               } catch (e) {}

@@ -14,9 +14,9 @@ Ambil APK terbaru di halaman Releases:
 
 **[Halaman Releases](https://github.com/sansandyy162-stack/muse-multi-account/releases)**
 
-Versi terbaru saat ini **v0.26**, link langsung:
+Versi terbaru saat ini **v0.27**, link langsung:
 
-**[Download v0.26](https://github.com/sansandyy162-stack/muse-multi-account/releases/download/v0.26/MuseMultiAccount-v0.26.apk)**
+**[Download v0.27](https://github.com/sansandyy162-stack/muse-multi-account/releases/download/v0.27/MuseMultiAccount-v0.27.apk)**
 
 Cara pasang:
 
@@ -61,7 +61,7 @@ Syarat: Android 9 ke atas. Ukuran APK sekitar 6 MB.
   login bersifat terakhir diketahui — tidak ada pengecekan
   background. Tahan lama kartu untuk ubah nama, ubah warna, atau
   hapus akun.
-- **Sisa token per akun (v0.23, diperbaiki v0.24, v0.25, v0.26).** Tiap kartu menampilkan bar sisa
+- **Sisa token per akun (v0.23, diperbaiki v0.24, v0.25, v0.26, v0.27).** Tiap kartu menampilkan bar sisa
   token mingguan Muse: persen sisa + bar warna (hijau di atas 50%,
   kuning 20–50%, merah di bawah 20%) + teks reset dan saldo token
   tambahan kalau terbaca. Ketuk **"Cek token"** di kartu untuk
@@ -128,12 +128,24 @@ tombol dari teks, aria-label, title, dan ikonnya, dengan jalur
 darurat lewat menu profil/avatar; ketuk "Cek token" langsung
 menampilkan toast "Membuka Settings…", dan kalau setelah 30 detik
 panel Usage belum terbaca muncul toast agar dibuka sendiri
-(Settings → General). **v0.26 menambah kandidat hamburger**:
-dari screenshot layar chat user, halaman chat punya tombol menu
-hamburger ☰ di pojok kiri atas dan ≡ di bottom-nav — Settings
-kemungkinan ada di balik salah satu drawer/menu itu. Urutan
-pencarian kini: (a) tombol Settings langsung, (b) tombol
-hamburger → cari Settings di drawer, (c) profil/avatar.
+(Settings → General). **v0.27 menulis ulang lagi panduan dan
+pembacaannya** (teknik dipelajari dari proyek referensi
+MusangAPI, diimplementasikan ulang dengan kode sendiri):
+pintu masuk Settings kini tombol "more" di dock bawah
+(`data-testid="hatch-dock-more"`) DULUAN, lalu tombol yang
+aria-label-nya persis Settings/設定/设置, baru cara lama
+(teks/ikon gerigi/hamburger/profil) — versi sebelumnya tidak
+pernah menargetkan tombol dock-more, kemungkinan besar itu
+penyebab panduan gagal di HP. Item Settings di dalam menu
+dicocokkan per anak span/div karena teksnya membawa akhiran
+shortcut (mis. "設定Ctrl+,"). Pembacaan Usage diambil dari
+DIALOG Settings-nya saja (bukan seluruh halaman), dibatasi
+baris "Usage" sampai "Language". Klik dua cara (klik biasa
+dulu, fallback event mouse sintetis di titik tengah).
+Tiap langkah ditunggu polling interval pendek + timeout
+sendiri (total ~29 detik, masih di dalam watchdog 30 detik);
+kalau gagal total, sisa menu/dialog ditutup dengan Escape
+supaya UI tidak nyangkut setengah terbuka.
 
 Kalau kartunya masih "belum terbaca", berarti meternya tidak
 ketemu di panel Usage — biasanya karena Muse mengubah tampilan
@@ -274,6 +286,26 @@ Itulah kenapa satu akun bisa tetap login walau akun lain dibuka.
   satu drawer/menu itu. Urutan pencarian: (a) tombol Settings
   langsung, (b) hamburger → cari Settings di drawer (satu klik
   per tombol), (c) profil/avatar.
+- **v0.27** — "Cek token" ditulis ulang (masih belum bisa di
+  v0.26, rujuk proyek referensi MusangAPI — tekniknya
+  dipelajari, kode ditulis ulang sendiri): pintu masuk
+  Settings kini tombol "more" di dock bawah
+  (`data-testid="hatch-dock-more"`) DULUAN, lalu tombol yang
+  aria-label-nya persis Settings/設定/设置, baru cara lama
+  (teks/ikon gerigi/hamburger/profil). Item Settings di menu
+  dicocokkan per anak span/div (teksnya membawa akhiran
+  shortcut, mis. "設定Ctrl+,"). Pembacaan Usage diambil dari
+  DIALOG Settings-nya saja, dibatasi baris "Usage" sampai
+  "Language" (persen mingguan sebelum "Additional tokens",
+  persen + "(... left)" token tambahan sesudahnya). Klik dua
+  cara (klik biasa, fallback event mouse sintetis di titik
+  tengah). Tiap langkah polling interval pendek + timeout
+  sendiri (8/6/5/10 detik); gagal total → menu/dialog sisa
+  ditutup dengan Escape. Toast "Membuka Settings…",
+  watchdog 30 detik, dan "belum terbaca" tetap seperti
+  sebelumnya. Harness Node 28/28 lolos (termasuk teks
+  screenshot user "46% used" → sisa 54% + reset Dec 4 +
+  29B tokens left).
 
 ## Buat yang mau ngoprek
 
