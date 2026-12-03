@@ -3,6 +3,7 @@ package com.masdien.musemulti
 import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.net.Uri
 import android.graphics.Color
 import android.graphics.Typeface
@@ -16,6 +17,7 @@ import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
@@ -91,36 +93,38 @@ class MainActivity : AppCompatActivity() {
 
     private fun refresh() {
         listLayout.removeAllViews()
-        val pad = dp(24)
-        listLayout.setPadding(pad, dp(48), pad, pad)
+        val pad = dp(20)
+        listLayout.setPadding(pad, dp(32), pad, pad)
 
-        // Header: logo "M" + judul
+        // Header (v0.23): logo + judul saja, tanpa paragraf deskripsi
+        // panjang — dashboard langsung ke isi. Subtitle memuat versi
+        // aplikasi supaya gampang disebut saat lapor bug.
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
         val logo = TextView(this).apply {
             text = "M"
-            textSize = 30f
+            textSize = 26f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
             background = ContextCompat.getDrawable(context, R.drawable.bg_logo)
-            layoutParams = LinearLayout.LayoutParams(dp(64), dp(64))
+            layoutParams = LinearLayout.LayoutParams(dp(56), dp(56))
         }
         val titles = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), 0, 0, 0)
+            setPadding(dp(14), 0, 0, 0)
         }
         val title = TextView(this).apply {
             text = "Muse"
-            textSize = 26f
+            textSize = 24f
             setTypeface(null, Typeface.BOLD)
             setTextColor(ContextCompat.getColor(context, R.color.text_primary))
         }
         val subtitle = TextView(this).apply {
-            text = "Multi-Account"
-            textSize = 15f
+            text = "Multi-Account · v${BuildConfig.VERSION_NAME}"
+            textSize = 13f
             setTextColor(ContextCompat.getColor(context, R.color.text_secondary))
         }
         titles.addView(title)
@@ -129,37 +133,62 @@ class MainActivity : AppCompatActivity() {
         header.addView(titles)
         listLayout.addView(header)
 
-        // Deskripsi
-        val desc = TextView(this).apply {
-            text = "Satu aplikasi, banyak akun. Tiap akun login terpisah di prosesnya sendiri — cookie tidak saling timpa."
-            textSize = 14f
-            setTextColor(ContextCompat.getColor(context, R.color.text_secondary))
-            setPadding(0, dp(20), 0, dp(24))
-        }
-        listLayout.addView(desc)
-
         val accounts = AccountStore.load(this)
 
-        // Ringkasan dashboard (v0.20): total semua akun.
+        // Ringkasan dashboard (v0.23): 4 tile statistik berjajar —
+        // angka besar tebal + label kecil. Menggantikan 1 baris teks
+        // panjang v0.20 yang susah dibaca sekilas.
         val statsBySlot = accounts.associate { (slotId, _) ->
             slotId to DashboardStore.getStats(this, slotId)
         }
         val onlineCount = statsBySlot.values.count { it.loggedIn }
         val repliesTodayTotal = statsBySlot.values.sumOf { it.repliesToday }
         val unreadTotal = statsBySlot.values.sumOf { it.unread }
-        val summary = TextView(this).apply {
-            text = "${accounts.size} akun • $onlineCount online • $repliesTodayTotal balasan hari ini • $unreadTotal belum dibaca"
-            textSize = 14f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(ContextCompat.getColor(context, R.color.text_primary))
-            background = ContextCompat.getDrawable(context, R.drawable.bg_account_card)
-            setPadding(dp(16), dp(12), dp(16), dp(12))
+        val summaryRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        val tileValues = listOf(
+            Triple(
+                accounts.size.toString(),
+                "Akun",
+                ContextCompat.getColor(this, R.color.text_primary),
+            ),
+            Triple(
+                onlineCount.toString(),
+                "Online",
+                ContextCompat.getColor(this, R.color.badge_online),
+            ),
+            Triple(
+                repliesTodayTotal.toString(),
+                "Balasan",
+                ContextCompat.getColor(this, R.color.text_primary),
+            ),
+            Triple(
+                unreadTotal.toString(),
+                "Belum dibaca",
+                if (unreadTotal > 0) ContextCompat.getColor(this, R.color.accent)
+                else ContextCompat.getColor(this, R.color.text_primary),
+            ),
+        )
+        tileValues.forEachIndexed { index, (value, label, valueColor) ->
+            val tileParams = LinearLayout.LayoutParams(
+                0,
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                1f,
+            ).apply {
+                if (index > 0) marginStart = dp(4)
+                if (index < tileValues.size - 1) marginEnd = dp(4)
+            }
+            summaryRow.addView(makeStatTile(value, label, valueColor), tileParams)
         }
         val summaryParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT,
-        ).apply { bottomMargin = dp(20) }
-        listLayout.addView(summary, summaryParams)
+        ).apply {
+            topMargin = dp(20)
+            bottomMargin = dp(20)
+        }
+        listLayout.addView(summaryRow, summaryParams)
 
         // Banner "Update tersedia" (v0.21): dari cache cek terakhir.
         // Cuma tag versi + tombol Download. Download membuka URL APK
@@ -239,8 +268,9 @@ class MainActivity : AppCompatActivity() {
             listLayout.addView(empty)
         }
 
-        // Kartu akun (dashboard v0.20): warna + nama + badge status
-        // + statistik + aksi cepat. TANPA cuplikan balasan terakhir
+        // Kartu akun (dashboard v0.23): warna + nama + badge status
+        // + mini-stat + bar token + aksi cepat + Cek token.
+        // TANPA cuplikan balasan terakhir
         // (dihapus atas permintaan user 2 Des 21:04).
         val avatarColors = listOf(
             R.color.avatar_1,
@@ -349,18 +379,141 @@ class MainActivity : AppCompatActivity() {
             topRow.addView(deleteView)
             card.addView(topRow)
 
-            // Baris 2: statistik akun.
-            val statsView = TextView(this).apply {
-                text = "Balasan hari ini: ${stats.repliesToday} • Belum dibaca: ${stats.unread} • Terakhir dibuka: ${formatLastOpened(stats.lastOpenedAt)}"
-                textSize = 13f
-                setTextColor(ContextCompat.getColor(context, R.color.text_secondary))
-                setPadding(0, dp(10), 0, dp(12))
+            // Baris 2 (v0.23): 3 mini-stat — nilai tebal + label kecil,
+            // menggantikan 1 baris teks panjang yang susah dibaca.
+            val miniStats = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, dp(12), 0, dp(2))
             }
-            card.addView(statsView)
+            val miniValues = listOf(
+                Triple(
+                    stats.repliesToday.toString(),
+                    "Balasan hari ini",
+                    ContextCompat.getColor(this, R.color.text_primary),
+                ),
+                Triple(
+                    stats.unread.toString(),
+                    "Belum dibaca",
+                    if (stats.unread > 0) ContextCompat.getColor(this, R.color.accent)
+                    else ContextCompat.getColor(this, R.color.text_primary),
+                ),
+                Triple(
+                    formatLastOpened(stats.lastOpenedAt),
+                    "Terakhir dibuka",
+                    ContextCompat.getColor(this, R.color.text_primary),
+                ),
+            )
+            miniValues.forEach { (miniValue, miniLabel, miniColor) ->
+                val col = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    val valueView = TextView(context).apply {
+                        text = miniValue
+                        textSize = 14f
+                        setTypeface(null, Typeface.BOLD)
+                        setTextColor(miniColor)
+                        maxLines = 1
+                        ellipsize = TextUtils.TruncateAt.END
+                    }
+                    val labelView = TextView(context).apply {
+                        text = miniLabel
+                        textSize = 11f
+                        setTextColor(ContextCompat.getColor(context, R.color.text_secondary))
+                    }
+                    addView(valueView)
+                    addView(labelView)
+                }
+                miniStats.addView(
+                    col,
+                    LinearLayout.LayoutParams(
+                        0,
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        1f,
+                    ),
+                )
+            }
+            card.addView(miniStats)
+
+            // Baris token (v0.23): persen sisa + bar warna + teks reset.
+            // Kalau belum pernah terbaca: "Token: belum terbaca" —
+            // jangan tampilkan angka palsu. Nilai dibaca dari layar
+            // Usage akun itu (lihat TOKEN_JS di MuseActivity).
+            val token = DashboardStore.getToken(this, slotId)
+            if (token.remainingPct < 0) {
+                val tokenUnknown = TextView(this).apply {
+                    text = "Token: belum terbaca — ketuk Cek token di bawah"
+                    textSize = 12f
+                    setTextColor(ContextCompat.getColor(context, R.color.text_secondary))
+                    setPadding(0, dp(6), 0, dp(8))
+                }
+                card.addView(tokenUnknown)
+            } else {
+                val tokenColor = when {
+                    token.remainingPct > 50 ->
+                        ContextCompat.getColor(this, R.color.badge_online)
+                    token.remainingPct >= 20 ->
+                        ContextCompat.getColor(this, R.color.token_warn)
+                    else -> ContextCompat.getColor(this, R.color.badge_offline)
+                }
+                val tokenRow = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(0, dp(6), 0, dp(2))
+                }
+                val tokenLabel = TextView(this).apply {
+                    text = "Token"
+                    textSize = 12f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(ContextCompat.getColor(context, R.color.text_secondary))
+                    setPadding(0, 0, dp(8), 0)
+                }
+                val tokenBar = ProgressBar(
+                    this,
+                    null,
+                    android.R.attr.progressBarStyleHorizontal,
+                ).apply {
+                    max = 100
+                    progress = token.remainingPct
+                    progressTintList = ColorStateList.valueOf(tokenColor)
+                    progressBackgroundTintList = ColorStateList.valueOf(
+                        ContextCompat.getColor(context, R.color.surface_border),
+                    )
+                    layoutParams = LinearLayout.LayoutParams(0, dp(6), 1f)
+                }
+                val tokenPct = TextView(this).apply {
+                    text = "${token.remainingPct}% sisa"
+                    textSize = 12f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(tokenColor)
+                    setPadding(dp(8), 0, 0, 0)
+                }
+                tokenRow.addView(tokenLabel)
+                tokenRow.addView(tokenBar)
+                tokenRow.addView(tokenPct)
+                card.addView(tokenRow)
+                val tokenDetail = buildString {
+                    if (token.resetText.isNotEmpty()) append(token.resetText)
+                    if (token.extraText.isNotEmpty()) {
+                        if (isNotEmpty()) append(" • ")
+                        append(token.extraText)
+                    }
+                }
+                if (tokenDetail.isNotEmpty()) {
+                    val tokenDetailView = TextView(this).apply {
+                        text = tokenDetail
+                        textSize = 11f
+                        setTextColor(ContextCompat.getColor(context, R.color.text_secondary))
+                        maxLines = 1
+                        ellipsize = TextUtils.TruncateAt.END
+                        setPadding(0, dp(2), 0, dp(8))
+                    }
+                    card.addView(tokenDetailView)
+                }
+            }
 
             // Baris 3: aksi cepat.
             val actionsRow = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
+                setPadding(0, dp(4), 0, 0)
             }
             val openButton = Button(this).apply {
                 text = "Buka"
@@ -382,7 +535,7 @@ class MainActivity : AppCompatActivity() {
                 isAllCaps = false
                 textSize = 13f
                 setTextColor(ContextCompat.getColor(context, R.color.text_primary))
-                background = ContextCompat.getDrawable(context, R.drawable.bg_account_card)
+                background = ContextCompat.getDrawable(context, R.drawable.bg_action_secondary)
                 setPadding(0, dp(8), 0, dp(8))
                 layoutParams = LinearLayout.LayoutParams(
                     0,
@@ -399,7 +552,7 @@ class MainActivity : AppCompatActivity() {
                 isAllCaps = false
                 textSize = 13f
                 setTextColor(ContextCompat.getColor(context, R.color.text_primary))
-                background = ContextCompat.getDrawable(context, R.drawable.bg_account_card)
+                background = ContextCompat.getDrawable(context, R.drawable.bg_action_secondary)
                 setPadding(0, dp(8), 0, dp(8))
                 layoutParams = LinearLayout.LayoutParams(
                     0,
@@ -415,6 +568,25 @@ class MainActivity : AppCompatActivity() {
             actionsRow.addView(reloadButton)
             actionsRow.addView(muteButton)
             card.addView(actionsRow)
+
+            // Baris 4 (v0.23): "Cek token" — buka sesi akun ini langsung
+            // ke layar Usage muse.ai untuk membaca meter token. User
+            // TIDAK dipindahkan dari chat kecuali menekan tombol ini.
+            val tokenButton = Button(this).apply {
+                text = "Cek token"
+                isAllCaps = false
+                textSize = 13f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(ContextCompat.getColor(context, R.color.accent))
+                background = ContextCompat.getDrawable(context, R.drawable.bg_action_secondary)
+                setPadding(0, dp(10), 0, dp(10))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { topMargin = dp(8) }
+                setOnClickListener { openAccount(slot.activity, usage = true) }
+            }
+            card.addView(tokenButton)
 
             val cardParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -448,7 +620,7 @@ class MainActivity : AppCompatActivity() {
             isAllCaps = false
             textSize = 14f
             setTextColor(ContextCompat.getColor(context, R.color.text_primary))
-            background = ContextCompat.getDrawable(context, R.drawable.bg_account_card)
+            background = ContextCompat.getDrawable(context, R.drawable.bg_action_secondary)
             setPadding(0, dp(12), 0, dp(12))
             setOnClickListener { v ->
                 val btn = v as Button
@@ -498,6 +670,32 @@ class MainActivity : AppCompatActivity() {
         // Badge ikon launcher (v0.21): sinkronkan setiap kali dashboard
         // digambar ulang (dibuka, bisukan diubah, akun dihapus).
         BadgeHelper.syncBadge(this)
+    }
+
+    /** Satu tile statistik ringkasan (v0.23): angka besar + label kecil. */
+    private fun makeStatTile(value: String, label: String, valueColor: Int): LinearLayout {
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            background = ContextCompat.getDrawable(context, R.drawable.bg_stat_tile)
+            setPadding(dp(4), dp(12), dp(4), dp(12))
+            val valueView = TextView(context).apply {
+                text = value
+                textSize = 20f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(valueColor)
+                gravity = Gravity.CENTER
+            }
+            val labelView = TextView(context).apply {
+                text = label
+                textSize = 11f
+                setTextColor(ContextCompat.getColor(context, R.color.text_secondary))
+                gravity = Gravity.CENTER
+                setPadding(0, dp(2), 0, 0)
+            }
+            addView(valueView)
+            addView(labelView)
+        }
     }
 
     /** Badge kecil berbentuk pil (status Online / Perlu login / AKTIF). */
@@ -637,10 +835,15 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
-    private fun openAccount(activity: Class<out MuseActivity>, reload: Boolean = false) {
+    private fun openAccount(
+        activity: Class<out MuseActivity>,
+        reload: Boolean = false,
+        usage: Boolean = false,
+    ) {
         val intent = Intent(this, activity).apply {
             addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
             if (reload) putExtra(MuseActivity.EXTRA_RELOAD, true)
+            if (usage) putExtra(MuseActivity.EXTRA_USAGE, true)
         }
         startActivity(intent)
     }

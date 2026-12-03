@@ -129,6 +129,10 @@ open class MuseActivity : AppCompatActivity() {
                     // menjawab, bridge "MuseNotifyBridge" dipanggil
                     // (lihat NOTIFY_JS).
                     view.evaluateJavascript(NOTIFY_JS, null)
+                    // Pembaca meter token (v0.23): mencoba membaca
+                    // persen sisa + reset dari layar Usage — lihat
+                    // TOKEN_JS. Best-effort, diam kalau tidak ketemu.
+                    view.evaluateJavascript(TOKEN_JS, null)
                 }
             }
             webChromeClient = object : WebChromeClient() {
@@ -171,7 +175,11 @@ open class MuseActivity : AppCompatActivity() {
             // Bridge untuk notif "Muse selesai menjawab" (lihat
             // NOTIFY_JS + NotifyBridge).
             addJavascriptInterface(NotifyBridge(), "MuseNotifyBridge")
-            loadUrl("https://muse.ai")
+            // Bridge untuk pembaca token (v0.23, lihat TOKEN_JS).
+            addJavascriptInterface(TokenBridge(), "MuseTokenBridge")
+            // "Cek token" dari dashboard: buka langsung layar Usage.
+            // Kalau tidak ada extra itu, buka chat seperti biasa.
+            loadUrl(if (intent.getBooleanExtra(EXTRA_USAGE, false)) USAGE_URL else "https://muse.ai")
         }
 
         // Tombol switch akun: pill gelap di pojok kanan atas,
@@ -342,6 +350,12 @@ open class MuseActivity : AppCompatActivity() {
         // (REORDER_TO_FRONT), jadi muat ulang WebView-nya di sini.
         if (intent.getBooleanExtra(EXTRA_RELOAD, false) && ::webView.isInitialized) {
             webView.reload()
+        }
+        // "Cek token" dari kartu dashboard saat sesi sudah jalan:
+        // arahkan WebView yang sama ke layar Usage (sesi/login
+        // tidak disentuh, cuma pindah halaman).
+        if (intent.getBooleanExtra(EXTRA_USAGE, false) && ::webView.isInitialized) {
+            webView.loadUrl(USAGE_URL)
         }
     }
 
@@ -596,6 +610,59 @@ open class MuseActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * Dipanggil halaman web lewat JavascriptInterface
+     * "MuseTokenBridge" saat TOKEN_JS berhasil membaca meter
+     * pemakaian dari layar Usage (lihat TOKEN_JS). Berjalan di
+     * thread background — Toast harus lewat runOnUiThread.
+     *
+     * Toast HANYA saat pembacaan terjadi di halaman Usage (tombol
+     * "Cek token" di dashboard) dan angkanya berubah / baru pertama
+     * kali terbaca — supaya buka chat biasa tidak memunculkan toast
+     * acak. Nilai yang disimpan dipakai kartu dashboard.
+     */
+    private inner class TokenBridge {
+        @JavascriptInterface
+        fun onTokenFound(
+            remainingPct: Int,
+            resetText: String,
+            extraText: String,
+            isUsagePage: Boolean,
+        ) {
+            val slotId =
+                AccountRegistry.slots.firstOrNull {
+                    it.activity == this@MuseActivity::class.java
+                }?.id ?: return
+            val pct = remainingPct.coerceIn(-1, 100)
+            val prev = DashboardStore.getToken(this@MuseActivity, slotId)
+            val changed = pct != prev.remainingPct ||
+                resetText != prev.resetText || extraText != prev.extraText
+            DashboardStore.saveToken(
+                this@MuseActivity,
+                slotId,
+                DashboardStore.TokenInfo(
+                    remainingPct = if (pct >= 0) pct else prev.remainingPct,
+                    resetText = resetText.ifEmpty { prev.resetText },
+                    extraText = extraText.ifEmpty { prev.extraText },
+                    checkedAt = System.currentTimeMillis(),
+                ),
+            )
+            if (!isUsagePage || pct < 0 || !changed) return
+            val name = AccountStore.load(this@MuseActivity)
+                .firstOrNull { (id, _) ->
+                    AccountRegistry.slotById(id)?.activity ==
+                        this@MuseActivity::class.java
+                }?.second ?: "Muse"
+            runOnUiThread {
+                Toast.makeText(
+                    this@MuseActivity,
+                    "Token $name: sisa $pct%",
+                    Toast.LENGTH_LONG,
+                ).show()
+            }
+        }
+    }
+
     /** Simpan byte ke folder Downloads publik. Android 10+ pakai
      * MediaStore (tanpa izin); Android 9 tulis langsung ke file
      * (butuh izin tulis — kalau belum ada, tulisnya gagal). */
@@ -695,6 +762,133 @@ open class MuseActivity : AppCompatActivity() {
         private const val FILE_CHOOSER_REQUEST = 2002
         /** Intent extra dari dashboard: muat ulang WebView akun ini. */
         const val EXTRA_RELOAD = "extra_reload"
+        /** Intent extra dari dashboard: buka sesi langsung ke layar
+         * Usage ("Cek token"). */
+        const val EXTRA_USAGE = "extra_usage"
+        /** Layar Usage muse.ai (Settings → Usage). URL best-effort:
+         * kalau Muse memindahkannya, WebView tetap membuka halaman
+         * settings dan TOKEN_JS memindai teks apa pun yang termuat. */
+        const val USAGE_URL = "https://muse.ai/settings/usage"
+
+        /**
+         * Pembaca meter token (v0.23).
+         *
+         * Muse TIDAK punya API publik untuk sisa token — satu-satunya
+         * sumber adalah meter pemakaian di layar Usage (Settings →
+         * Usage) di dalam sesi login akun itu. Script ini memindai
+         * teks halaman secara defensif: beberapa pola sekaligus
+         * (baris berisi kata kunci + angka %, pola "X% remaining",
+         * progressbar aria), karena struktur DOM muse.ai tidak
+         * didokumentasikan dan bisa berubah kapan saja.
+         *
+         * Aturan main: cuma baris yang mengandung kata kunci
+         * pemakaian (token/usage/remaining/sisa/kuota/pemakaian)
+         * + angka % yang dihitung — isi chat biasa tidak ikut
+         * terbaca. "remaining/sisa/left" = persen itu sisa;
+         * "used/terpakai" = sisa dihitung 100 - terpakai.
+         * Dipanggil max 1x per 5 detik (throttle) supaya tidak
+         * membebani tiap load halaman. Kalau tidak ada yang cocok,
+         * script diam — dashboard menampilkan "belum terbaca".
+         */
+        private const val TOKEN_JS = """
+            (function() {
+              var now = Date.now();
+              if (window.__museTokenLastScan && now - window.__museTokenLastScan < 5000) return;
+              window.__museTokenLastScan = now;
+              var href = (location.href || '').toLowerCase();
+              var isUsage = href.indexOf('usage') !== -1 || href.indexOf('settings') !== -1 || href.indexOf('token') !== -1;
+              var text = '';
+              try { text = document.body ? (document.body.innerText || '') : ''; } catch (e) { return; }
+              if (!text) return;
+              var low = text.toLowerCase();
+              var hasKeyword = low.indexOf('token') !== -1 || low.indexOf('usage') !== -1 ||
+                low.indexOf('remaining') !== -1 || low.indexOf('sisa') !== -1 ||
+                low.indexOf('pemakaian') !== -1 || low.indexOf('kuota') !== -1;
+              if (!hasKeyword && !isUsage) return;
+              var remaining = -1;
+              var resetText = '';
+              var extraText = '';
+              var lines = text.split('\n');
+              var i, line, ll, m, pct, hasTokenWord;
+              for (i = 0; i < lines.length; i++) {
+                line = lines[i].trim();
+                if (!line) continue;
+                ll = line.toLowerCase();
+                m = line.match(/(\d{1,3})\s*%/);
+                if (!m) continue;
+                pct = parseInt(m[1], 10);
+                if (isNaN(pct) || pct < 0 || pct > 100) continue;
+                hasTokenWord = ll.indexOf('token') !== -1 || ll.indexOf('usage') !== -1 ||
+                  ll.indexOf('pemakaian') !== -1 || ll.indexOf('kuota') !== -1 ||
+                  ll.indexOf('remaining') !== -1 || ll.indexOf('sisa') !== -1 ||
+                  ll.indexOf('left') !== -1 || ll.indexOf('tersisa') !== -1 ||
+                  ll.indexOf('used') !== -1 || ll.indexOf('terpakai') !== -1 ||
+                  ll.indexOf('digunakan') !== -1;
+                if (!hasTokenWord) continue;
+                if (ll.indexOf('remaining') !== -1 || ll.indexOf('sisa') !== -1 ||
+                    ll.indexOf('left') !== -1 || ll.indexOf('tersisa') !== -1) {
+                  remaining = pct;
+                } else if (ll.indexOf('used') !== -1 || ll.indexOf('terpakai') !== -1 ||
+                           ll.indexOf('digunakan') !== -1) {
+                  remaining = 100 - pct;
+                } else if (remaining < 0) {
+                  remaining = pct;
+                }
+              }
+              if (remaining < 0) {
+                var r1 = text.match(/(\d{1,3})\s*%\s*(remaining|sisa|left|tersisa)/i);
+                var r2 = text.match(/(remaining|sisa|tersisa|left)[^0-9]{0,30}(\d{1,3})\s*%/i);
+                var r3 = text.match(/(used|terpakai|digunakan)[^0-9]{0,30}(\d{1,3})\s*%/i);
+                if (r1) remaining = parseInt(r1[1], 10);
+                else if (r2) remaining = parseInt(r2[2], 10);
+                else if (r3) remaining = 100 - parseInt(r3[2], 10);
+              }
+              if (remaining < 0) {
+                var bars = document.querySelectorAll('[role="progressbar"]');
+                for (var b = 0; b < bars.length; b++) {
+                  var el = bars[b];
+                  var label = ((el.getAttribute('aria-label') || '') + ' ' + (el.getAttribute('aria-valuetext') || '')).toLowerCase();
+                  var val = parseFloat(el.getAttribute('aria-valuenow') || '');
+                  var max = parseFloat(el.getAttribute('aria-valuemax') || '100');
+                  if (isNaN(val) || !max) continue;
+                  if (label.indexOf('remain') !== -1 || label.indexOf('sisa') !== -1) {
+                    remaining = Math.round(val / max * 100);
+                    break;
+                  }
+                  if (label.indexOf('used') !== -1 || label.indexOf('terpakai') !== -1) {
+                    remaining = Math.round(100 - val / max * 100);
+                    break;
+                  }
+                }
+              }
+              var j, l2, l2l;
+              for (j = 0; j < lines.length; j++) {
+                l2 = lines[j].trim();
+                l2l = l2.toLowerCase();
+                if (l2.length > 80) continue;
+                if (l2l.indexOf('reset') !== -1 || l2l.indexOf('refresh') !== -1 ||
+                    l2l.indexOf('berikutnya') !== -1) {
+                  resetText = l2;
+                  break;
+                }
+              }
+              var k, l3, l3l;
+              for (k = 0; k < lines.length; k++) {
+                l3 = lines[k].trim();
+                l3l = l3.toLowerCase();
+                if (l3.length > 80) continue;
+                if ((l3l.indexOf('additional') !== -1 || l3l.indexOf('tambahan') !== -1 ||
+                     l3l.indexOf('extra') !== -1) && /\d/.test(l3)) {
+                  extraText = l3;
+                  break;
+                }
+              }
+              if (remaining < 0 && !resetText && !extraText) return;
+              try {
+                window.MuseTokenBridge.onTokenFound(remaining, resetText, extraText, isUsage);
+              } catch (e) {}
+            })();
+        """
         private const val PREFS_SWITCH_POS = "switch_button_pos"
         private const val KEY_POS_X_FRAC = "x_frac"
         private const val KEY_POS_Y_FRAC = "y_frac"

@@ -124,8 +124,51 @@ object DashboardStore {
         if (s.colorIndex != index) saveStats(context, slotId, s.copy(colorIndex = index))
     }
 
+    /** Sisa token Muse per akun (v0.23), disimpan terpisah dari Stats
+     * supaya format 7 kolom Stats lama tetap kebaca tanpa migrasi.
+     * Key "token_<slotId>" = "remainingPct|resetText|extraText|checkedAt".
+     * remainingPct -1 = belum pernah terbaca (jangan tampilkan angka
+     * palsu). resetText mis. "Reset Kamis 09:47", extraText mis.
+     * "Token tambahan: 4 M". checkedAt = epoch ms pembacaan terakhir.
+     *
+     * BEST-EFFORT: angka ini dibaca dari layar Usage muse.ai di dalam
+     * WebView akun itu (lihat TOKEN_JS di MuseActivity) — tidak ada
+     * API publik. Kalau Muse mengubah tampilan Usage, pembacaan gagal
+     * dan nilainya tetap "belum terbaca". */
+    data class TokenInfo(
+        val remainingPct: Int = -1,
+        val resetText: String = "",
+        val extraText: String = "",
+        val checkedAt: Long = 0L,
+    )
+
+    fun getToken(context: Context, slotId: String): TokenInfo {
+        val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString("token_$slotId", null) ?: return TokenInfo()
+        val parts = raw.split("|")
+        if (parts.size != 4) return TokenInfo()
+        return TokenInfo(
+            remainingPct = parts[0].toIntOrNull() ?: -1,
+            resetText = parts[1],
+            extraText = parts[2],
+            checkedAt = parts[3].toLongOrNull() ?: 0L,
+        )
+    }
+
+    fun saveToken(context: Context, slotId: String, t: TokenInfo) {
+        val clean = { s: String -> s.replace("|", " ").replace("\n", " ").trim().take(80) }
+        val raw = listOf(
+            t.remainingPct.coerceIn(-1, 100).toString(),
+            clean(t.resetText),
+            clean(t.extraText),
+            t.checkedAt.toString(),
+        ).joinToString("|")
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putString("token_$slotId", raw).apply()
+    }
+
     fun clearSlot(context: Context, slotId: String) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit().remove("stat_$slotId").apply()
+            .edit().remove("stat_$slotId").remove("token_$slotId").apply()
     }
 }

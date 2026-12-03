@@ -14,9 +14,9 @@ Ambil APK terbaru di halaman Releases:
 
 **[Halaman Releases](https://github.com/sansandyy162-stack/muse-multi-account/releases)**
 
-Versi terbaru saat ini **v0.20**, link langsung:
+Versi terbaru saat ini **v0.23**, link langsung:
 
-**[Download v0.20](https://github.com/sansandyy162-stack/muse-multi-account/releases/download/v0.20/MuseMultiAccount-v0.20.apk)**
+**[Download v0.23](https://github.com/sansandyy162-stack/muse-multi-account/releases/download/v0.23/MuseMultiAccount-v0.23.apk)**
 
 Cara pasang:
 
@@ -51,15 +51,26 @@ Syarat: Android 9 ke atas. Ukuran APK sekitar 6 MB.
   nama akun itu (misal judulnya "Dhy", isinya cuplikan jawaban).
   Ketuk notifikasi untuk langsung membuka sesi akun itu.
   Sejak v0.19 notifikasi live sudah terverifikasi jalan.
-- **Dashboard akun (v0.20).** Menu utama menampilkan ringkasan
-  (jumlah akun, yang online, balasan hari ini, belum dibaca) dan
-  satu kartu per akun: titik warna + nama + badge status (Online /
-  Perlu login / AKTIF), statistik (balasan hari ini, belum dibaca,
-  terakhir dibuka), dan aksi cepat (Buka, Muat ulang, Bisukan).
-  Kartu diurutkan: akun aktif dulu, lalu yang ada belum dibaca,
-  lalu sisanya. Status login bersifat terakhir diketahui — tidak
-  ada pengecekan background. Tahan lama kartu untuk ubah nama,
-  ubah warna, atau hapus akun.
+- **Dashboard akun (v0.23).** Menu utama menampilkan 4 tile
+  ringkasan (jumlah akun, yang online, balasan hari ini, belum
+  dibaca) dan satu kartu per akun: titik warna + nama + badge status
+  (Online / Perlu login / AKTIF), mini-stat (balasan hari ini,
+  belum dibaca, terakhir dibuka), bar sisa token, dan aksi cepat
+  (Buka, Muat ulang, Bisukan, Cek token). Kartu diurutkan: akun
+  aktif dulu, lalu yang ada belum dibaca, lalu sisanya. Status
+  login bersifat terakhir diketahui — tidak ada pengecekan
+  background. Tahan lama kartu untuk ubah nama, ubah warna, atau
+  hapus akun.
+- **Sisa token per akun (v0.23).** Tiap kartu menampilkan bar sisa
+  token mingguan Muse: persen sisa + bar warna (hijau di atas 50%,
+  kuning 20–50%, merah di bawah 20%) + teks reset dan saldo token
+  tambahan kalau terbaca. Ketuk **"Cek token"** di kartu untuk
+  membuka layar Usage akun itu dan membaca meternya; kalau berhasil
+  muncul toast mis. "Token Dhy: sisa 26%". Kalau belum pernah
+  terbaca, kartu menampilkan "Token: belum terbaca" — aplikasi
+  tidak pernah menebak angka. Jujur saja: Muse tidak menyediakan
+  API untuk angka ini, jadi pembacaannya best-effort dari tampilan
+  layar Usage dan bisa gagal kalau Muse mengubah tampilannya.
 - **Tombol + bisa kirim file.** Lampiran dari chat bisa di-upload
   dari HP.
 - **Download file apa saja.** File dari Muse — termasuk lampiran
@@ -92,6 +103,21 @@ simpan.
 
 Di menu utama, ketuk tombol **×** di kartu akun, lalu konfirmasi.
 Akun dan sesi loginnya ikut terhapus. Tidak ada tombol undo.
+
+### Sisa token
+
+Di tiap kartu akun ada bar token. Supaya angkanya terbaca, ketuk
+**"Cek token"** di kartu itu — sesi akun dibuka langsung ke layar
+Usage muse.ai, aplikasi membaca meternya, lalu kembali ke dashboard
+(ketuk tombol kembali di sesi kalau mau balik ke chat). Kalau
+berhasil, muncul toast "Token <nama>: sisa X%" dan bar di kartu
+terisi. Angka terakhir yang berhasil dibaca tersimpan, jadi
+dashboard tetap menampilkannya walau aplikasi ditutup.
+
+Kalau kartunya masih "belum terbaca", berarti meternya tidak
+ketemu di layar Usage — biasanya karena Muse mengubah tampilan
+halamannya. Coba lagi lain waktu; aplikasi tidak akan menampilkan
+angka tebakan.
 
 ### Notifikasi "Muse selesai menjawab"
 
@@ -153,6 +179,10 @@ Itulah kenapa satu akun bisa tetap login walau akun lain dibuka.
 - **Notifikasi juga best-effort.** Deteksinya mengawasi tombol Stop
   di halaman muse.ai; kalau tampilan halaman berubah, notif bisa
   tidak muncul.
+- **Sisa token juga best-effort.** Angkanya dibaca dari tampilan
+  layar Usage di dalam sesi login tiap akun — tidak ada API resmi.
+  Kalau Muse mengubah tampilan Usage, bar token menampilkan
+  "belum terbaca" sampai pembacaan berhasil lagi.
 
 ## Yang berubah di tiap versi
 
@@ -180,6 +210,26 @@ Itulah kenapa satu akun bisa tetap login walau akun lain dibuka.
   biru / oranye + cincin). Latar icon disamakan dengan warna sudut
   gambar (#01011E) supaya menyatu; gambar foreground diinset 85%
   supaya cincinnya tidak terpotong mask lingkaran launcher.
+- **v0.16** — Deteksi selesai-menjawab diperkuat (selector tombol
+  Stop lebih lebar) + tombol Tes notifikasi.
+- **v0.17** — Deteksi selesai-menjawab ditulis ulang: tidak lagi
+  menebak DOM, memakai pertumbuhan teks halaman.
+- **v0.18** — Versi debug: Toast diagnostik untuk melacak kenapa
+  notif live tidak muncul di HP user.
+- **v0.19** — Notifikasi live terverifikasi bekerja di HP user.
+  Toast diagnostik dihapus.
+- **v0.20** — Dashboard jadi menu utama: ringkasan, kartu akun,
+  statistik, aksi cepat, urutan aktif → belum dibaca → sisanya.
+- **v0.21** — Badge jumlah belum dibaca di icon launcher + cek
+  update otomatis (GitHub, max 1x/hari) + banner update + tombol
+  "Periksa update".
+- **v0.22** — Tombol "Tes notifikasi" dihapus (diagnostik sudah
+  tidak diperlukan — notifikasi live terverifikasi bekerja).
+- **v0.23** — Dashboard dirombak (4 tile ringkasan, mini-stat per
+  kartu, header lebih bersih, tombol aksi sekunder terlihat jelas)
+  + fitur sisa token per akun: bar persen sisa + teks reset +
+  saldo token tambahan, tombol "Cek token" di tiap kartu
+  (best-effort, dibaca dari layar Usage).
 
 ## Buat yang mau ngoprek
 

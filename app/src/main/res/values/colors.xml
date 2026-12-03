@@ -22,4 +22,8 @@
     <!-- Warna badge status dashboard (v0.20) -->
     <color name="badge_online">#34C759</color>
     <color name="badge_offline">#FF453A</color>
+
+    <!-- Warna bar token (v0.23): hijau sisa >50%, kuning 20–50%,
+         merah <20% (pakai badge_offline). -->
+    <color name="token_warn">#FF9F0A</color>
 </resources>
