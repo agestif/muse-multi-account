@@ -92,6 +92,11 @@ open class MuseActivity : AppCompatActivity() {
      * kalau user sedang melihat sesi ini, tidak perlu notif). */
     private var isForeground = false
 
+    /** True saat "Cek token" diminta dari dashboard tapi TOKEN_JS
+     * belum terpasang (halaman belum selesai dimuat) — diproses di
+     * onPageFinished (v0.24). */
+    private var tokenCheckPending = false
+
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -133,6 +138,12 @@ open class MuseActivity : AppCompatActivity() {
                     // persen sisa + reset dari layar Usage — lihat
                     // TOKEN_JS. Best-effort, diam kalau tidak ketemu.
                     view.evaluateJavascript(TOKEN_JS, null)
+                    // "Cek token" dari dashboard (v0.24): minta
+                    // TOKEN_JS memandu buka Settings → General.
+                    if (tokenCheckPending) {
+                        tokenCheckPending = false
+                        requestTokenCheck()
+                    }
                 }
             }
             webChromeClient = object : WebChromeClient() {
@@ -177,9 +188,14 @@ open class MuseActivity : AppCompatActivity() {
             addJavascriptInterface(NotifyBridge(), "MuseNotifyBridge")
             // Bridge untuk pembaca token (v0.23, lihat TOKEN_JS).
             addJavascriptInterface(TokenBridge(), "MuseTokenBridge")
-            // "Cek token" dari dashboard: buka langsung layar Usage.
-            // Kalau tidak ada extra itu, buka chat seperti biasa.
-            loadUrl(if (intent.getBooleanExtra(EXTRA_USAGE, false)) USAGE_URL else "https://muse.ai")
+            // "Cek token" dari dashboard (v0.24): JANGAN lagi memuat
+            // URL settings/usage langsung — koreksi user 3 Des: meter
+            // token ada di dalam dialog Settings > General/Umum,
+            // bukan URL tersendiri. Jadi buka chat seperti biasa,
+            // lalu TOKEN_JS memandu klik Settings → General setelah
+            // halaman dimuat (tokenCheckPending + onPageFinished).
+            if (intent.getBooleanExtra(EXTRA_USAGE, false)) tokenCheckPending = true
+            loadUrl("https://muse.ai")
         }
 
         // Tombol switch akun: pill gelap di pojok kanan atas,
@@ -339,6 +355,18 @@ open class MuseActivity : AppCompatActivity() {
         }
     }
 
+    /** Minta TOKEN_JS memandu buka Settings → General/Umum
+     * ("Cek token", v0.24). Tidak apa-apa kalau dipanggil sebelum
+     * halaman dimuat — pemanggil menyimpan tokenCheckPending dan
+     * onPageFinished yang mengeksekusinya. */
+    private fun requestTokenCheck() {
+        if (!::webView.isInitialized) return
+        webView.evaluateJavascript(
+            "window.__museRequestTokenCheck && window.__museRequestTokenCheck();",
+            null,
+        )
+    }
+
     /** Slot akun sesi ini (dari class activity-nya). */
     private fun mySlotId(): String? =
         AccountRegistry.slots.firstOrNull { it.activity == this::class.java }?.id
@@ -351,11 +379,14 @@ open class MuseActivity : AppCompatActivity() {
         if (intent.getBooleanExtra(EXTRA_RELOAD, false) && ::webView.isInitialized) {
             webView.reload()
         }
-        // "Cek token" dari kartu dashboard saat sesi sudah jalan:
-        // arahkan WebView yang sama ke layar Usage (sesi/login
-        // tidak disentuh, cuma pindah halaman).
-        if (intent.getBooleanExtra(EXTRA_USAGE, false) && ::webView.isInitialized) {
-            webView.loadUrl(USAGE_URL)
+        // "Cek token" dari kartu dashboard saat sesi sudah jalan
+        // (v0.24): JANGAN arahkan ke URL settings/usage lagi —
+        // meter token ada di dialog Settings > General/Umum.
+        // Minta TOKEN_JS memandu klik ke sana (sesi/login tidak
+        // disentuh, cuma membuka dialog Settings).
+        if (intent.getBooleanExtra(EXTRA_USAGE, false)) {
+            tokenCheckPending = true
+            requestTokenCheck()
         }
     }
 
@@ -654,9 +685,17 @@ open class MuseActivity : AppCompatActivity() {
                         this@MuseActivity::class.java
                 }?.second ?: "Muse"
             runOnUiThread {
+                // Paket unlimited dilaporkan TOKEN_JS sebagai sisa
+                // 100% + extraText "Tanpa batas" — toast-nya jangan
+                // bilang "sisa 100%".
+                val msg = if (extraText.startsWith("Tanpa batas", ignoreCase = true)) {
+                    "Token $name: tanpa batas"
+                } else {
+                    "Token $name: sisa $pct%"
+                }
                 Toast.makeText(
                     this@MuseActivity,
-                    "Token $name: sisa $pct%",
+                    msg,
                     Toast.LENGTH_LONG,
                 ).show()
             }
@@ -762,130 +801,190 @@ open class MuseActivity : AppCompatActivity() {
         private const val FILE_CHOOSER_REQUEST = 2002
         /** Intent extra dari dashboard: muat ulang WebView akun ini. */
         const val EXTRA_RELOAD = "extra_reload"
-        /** Intent extra dari dashboard: buka sesi langsung ke layar
-         * Usage ("Cek token"). */
+        /** Intent extra dari dashboard: minta sesi akun ini membuka
+         * panel Usage ("Cek token") — v0.24: via guided-click
+         * Settings → General/Umum, bukan navigasi URL. */
         const val EXTRA_USAGE = "extra_usage"
-        /** Layar Usage muse.ai (Settings → Usage). URL best-effort:
-         * kalau Muse memindahkannya, WebView tetap membuka halaman
-         * settings dan TOKEN_JS memindai teks apa pun yang termuat. */
+        /** JALUR LAMA (v0.23, SUDAH TIDAK DIPAKAI): layar Usage
+         * diduga ada di URL "https://muse.ai/settings/usage".
+         * Koreksi user 3 Des: meter token sebenarnya ada di dalam
+         * dialog Settings > General/Umum (panel Usage di dalam
+         * SPA), bukan URL tersendiri — jadi memuat URL ini
+         * kemungkinan besar salah alamat. Konstanta dipertahankan
+         * hanya sebagai referensi/fallback dokumentasi; alur utama
+         * v0.24 adalah guided-click di TOKEN_JS. */
         const val USAGE_URL = "https://muse.ai/settings/usage"
 
         /**
-         * Pembaca meter token (v0.23).
+         * Pembaca meter token (v0.24, ditulis ulang dari v0.23).
+         *
+         * KOREKSI USER 3 Des: meter token BUKAN di URL tersendiri —
+         * dia ada di dalam dialog Settings > General/Umum (panel
+         * Usage di dalam SPA muse.ai). v0.23 salah alamat karena
+         * membuka "https://muse.ai/settings/usage" langsung.
+         * v0.24 meniru pendekatan Windows v1.1.0 yang sudah benar:
+         * TOKEN_JS memandu klik tombol Settings/Pengaturan lalu tab
+         * General/Umum, dan memindai panel Usage saat muncul.
          *
          * Muse TIDAK punya API publik untuk sisa token — satu-satunya
-         * sumber adalah meter pemakaian di layar Usage (Settings →
-         * Usage) di dalam sesi login akun itu. Script ini memindai
-         * teks halaman secara defensif: beberapa pola sekaligus
-         * (baris berisi kata kunci + angka %, pola "X% remaining",
-         * progressbar aria), karena struktur DOM muse.ai tidak
-         * didokumentasikan dan bisa berubah kapan saja.
-         *
-         * Aturan main: cuma baris yang mengandung kata kunci
-         * pemakaian (token/usage/remaining/sisa/kuota/pemakaian)
-         * + angka % yang dihitung — isi chat biasa tidak ikut
-         * terbaca. "remaining/sisa/left" = persen itu sisa;
-         * "used/terpakai" = sisa dihitung 100 - terpakai.
-         * Dipanggil max 1x per 5 detik (throttle) supaya tidak
-         * membebani tiap load halaman. Kalau tidak ada yang cocok,
+         * sumber adalah panel Usage di dalam sesi login akun itu.
+         * Ekstraksi fokus ke blok sekitar kata "Usage" pertama
+         * (bukan seluruh halaman, supaya isi chat biasa tidak ikut
+         * terbaca): "% used" → sisa = 100 - terpakai; "% remaining"
+         * langsung; deteksi unlimited; teks reset; token tambahan;
+         * plan (Free/Power/Maximum). Scan berkala 5 detik +
+         * MutationObserver (throttle 2 detik). Dedupe: bridge hanya
+         * dipanggil kalau nilai berubah. Kalau tidak ada yang cocok,
          * script diam — dashboard menampilkan "belum terbaca".
          */
         private const val TOKEN_JS = """
             (function() {
-              var now = Date.now();
-              if (window.__museTokenLastScan && now - window.__museTokenLastScan < 5000) return;
-              window.__museTokenLastScan = now;
-              var href = (location.href || '').toLowerCase();
-              var isUsage = href.indexOf('usage') !== -1 || href.indexOf('settings') !== -1 || href.indexOf('token') !== -1;
-              var text = '';
-              try { text = document.body ? (document.body.innerText || '') : ''; } catch (e) { return; }
-              if (!text) return;
-              var low = text.toLowerCase();
-              var hasKeyword = low.indexOf('token') !== -1 || low.indexOf('usage') !== -1 ||
-                low.indexOf('remaining') !== -1 || low.indexOf('sisa') !== -1 ||
-                low.indexOf('pemakaian') !== -1 || low.indexOf('kuota') !== -1;
-              if (!hasKeyword && !isUsage) return;
-              var remaining = -1;
-              var resetText = '';
-              var extraText = '';
-              var lines = text.split('\n');
-              var i, line, ll, m, pct, hasTokenWord;
-              for (i = 0; i < lines.length; i++) {
-                line = lines[i].trim();
-                if (!line) continue;
-                ll = line.toLowerCase();
-                m = line.match(/(\d{1,3})\s*%/);
-                if (!m) continue;
-                pct = parseInt(m[1], 10);
-                if (isNaN(pct) || pct < 0 || pct > 100) continue;
-                hasTokenWord = ll.indexOf('token') !== -1 || ll.indexOf('usage') !== -1 ||
-                  ll.indexOf('pemakaian') !== -1 || ll.indexOf('kuota') !== -1 ||
-                  ll.indexOf('remaining') !== -1 || ll.indexOf('sisa') !== -1 ||
-                  ll.indexOf('left') !== -1 || ll.indexOf('tersisa') !== -1 ||
-                  ll.indexOf('used') !== -1 || ll.indexOf('terpakai') !== -1 ||
-                  ll.indexOf('digunakan') !== -1;
-                if (!hasTokenWord) continue;
-                if (ll.indexOf('remaining') !== -1 || ll.indexOf('sisa') !== -1 ||
-                    ll.indexOf('left') !== -1 || ll.indexOf('tersisa') !== -1) {
-                  remaining = pct;
-                } else if (ll.indexOf('used') !== -1 || ll.indexOf('terpakai') !== -1 ||
-                           ll.indexOf('digunakan') !== -1) {
-                  remaining = 100 - pct;
-                } else if (remaining < 0) {
-                  remaining = pct;
+              if (window.__museTokenReader) return;
+              window.__museTokenReader = true;
+              var lastSentKey = '';
+              var checkRequested = false;
+              var autoOpenStep = 0;
+              var autoOpenTries = 0;
+              var MAX_AUTO_OPEN_TRIES = 14;
+              function clean(s, max) {
+                return String(s || '').replace(/\s+/g, ' ').trim().slice(0, max || 120);
+              }
+              function extractFromText(text) {
+                var t = String(text || '');
+                if (!/usage|pemakaian/i.test(t)) return null;
+                if (!/token|remaining|sisa|left|used|terpakai|digunakan|kuota/i.test(t)) return null;
+                var idx = t.search(/usage|pemakaian/i);
+                var block = t.slice(idx, idx + 1600);
+                var unlimited = /unlimited/i.test(block);
+                var usedMatch = block.match(/(\d{1,3})\s*%\s*(used|terpakai|digunakan)/i);
+                var remainingMatch = block.match(/(\d{1,3})\s*%\s*(sisa|remaining|tersisa|left|remains)/i);
+                var usedPct = usedMatch ? parseInt(usedMatch[1], 10) : null;
+                var remainingPct = remainingMatch ? parseInt(remainingMatch[1], 10) : null;
+                // Urutan terbalik (UI Indonesia): "Terpakai 74%", "Sisa 26%".
+                if (usedPct === null) {
+                  var usedRev = block.match(/(used|terpakai|digunakan)[^\d\n]{0,20}(\d{1,3})\s*%/i);
+                  if (usedRev) usedPct = parseInt(usedRev[2], 10);
+                }
+                if (remainingPct === null) {
+                  var remRev = block.match(/(sisa|remaining|tersisa|left|remains)[^\d\n]{0,20}(\d{1,3})\s*%/i);
+                  if (remRev) remainingPct = parseInt(remRev[2], 10);
+                }
+                if (usedPct !== null && (usedPct < 0 || usedPct > 100)) usedPct = null;
+                if (remainingPct !== null && (remainingPct < 0 || remainingPct > 100)) remainingPct = null;
+                if (remainingPct === null && usedPct !== null) remainingPct = 100 - usedPct;
+                if (usedPct === null && remainingPct !== null) usedPct = 100 - remainingPct;
+                if (!unlimited && remainingPct === null) return null;
+                var resetText = '';
+                var resetMatch =
+                  block.match(/week(?:ly)?\s+limit\s+resets?\s*(?:on|in|at)?\s*([^\n]{1,60})/i) ||
+                  block.match(/resets?\s*(?:on|in|at)?\s*([^\n]{1,60})/i) ||
+                  block.match(/reset\s*(?:pada|tanggal)?\s*:?\s*([^\n]{1,60})/i);
+                if (resetMatch) {
+                  var r = clean(resetMatch[1] || resetMatch[0], 60).replace(/^(on|in|at)\s+/i, '');
+                  r = r.split(/\.|Additional|Upgrade|Language|Appearance/i)[0].trim();
+                  if (r) resetText = 'Reset ' + r;
+                }
+                var additionalText = '';
+                var addMatch = block.match(/additional\s+tokens?[\s\S]{0,140}/i);
+                if (addMatch) {
+                  additionalText = clean(addMatch[0], 140)
+                    .split(/Never expires|Upgrade|Language|Appearance/i)[0]
+                    .trim();
+                }
+                var plan = '';
+                var planMatch = block.match(/(free|power|maximum)\s*plan/i);
+                if (planMatch) plan = planMatch[1].charAt(0).toUpperCase() + planMatch[1].slice(1);
+                return {
+                  remainingPct: remainingPct,
+                  usedPct: usedPct,
+                  plan: plan,
+                  resetText: resetText,
+                  additionalText: additionalText,
+                  unlimited: !!unlimited
+                };
+              }
+              window.__museTokenExtract = extractFromText;
+              function scan() {
+                try {
+                  var body = document.body;
+                  if (!body) return false;
+                  var quick = body.textContent || '';
+                  if (!/usage|pemakaian/i.test(quick)) return false;
+                  var data = extractFromText(body.innerText || '');
+                  if (!data) return false;
+                  var key = JSON.stringify([
+                    data.remainingPct, data.usedPct, data.resetText,
+                    data.additionalText, data.unlimited, data.plan
+                  ]);
+                  if (key === lastSentKey) return true;
+                  lastSentKey = key;
+                  var remaining = data.remainingPct;
+                  if (remaining === null && data.unlimited) remaining = 100;
+                  var extra = data.additionalText || '';
+                  if (data.plan) extra = extra ? data.plan + ' plan \u2022 ' + extra : data.plan + ' plan';
+                  if (data.unlimited) extra = extra ? 'Tanpa batas \u2022 ' + extra : 'Tanpa batas';
+                  try {
+                    window.MuseTokenBridge.onTokenFound(remaining, data.resetText, extra, true);
+                  } catch (e) {}
+                  return true;
+                } catch (e) {
+                  return false;
                 }
               }
-              if (remaining < 0) {
-                var r1 = text.match(/(\d{1,3})\s*%\s*(remaining|sisa|left|tersisa)/i);
-                var r2 = text.match(/(remaining|sisa|tersisa|left)[^0-9]{0,30}(\d{1,3})\s*%/i);
-                var r3 = text.match(/(used|terpakai|digunakan)[^0-9]{0,30}(\d{1,3})\s*%/i);
-                if (r1) remaining = parseInt(r1[1], 10);
-                else if (r2) remaining = parseInt(r2[2], 10);
-                else if (r3) remaining = 100 - parseInt(r3[2], 10);
-              }
-              if (remaining < 0) {
-                var bars = document.querySelectorAll('[role="progressbar"]');
-                for (var b = 0; b < bars.length; b++) {
-                  var el = bars[b];
-                  var label = ((el.getAttribute('aria-label') || '') + ' ' + (el.getAttribute('aria-valuetext') || '')).toLowerCase();
-                  var val = parseFloat(el.getAttribute('aria-valuenow') || '');
-                  var max = parseFloat(el.getAttribute('aria-valuemax') || '100');
-                  if (isNaN(val) || !max) continue;
-                  if (label.indexOf('remain') !== -1 || label.indexOf('sisa') !== -1) {
-                    remaining = Math.round(val / max * 100);
-                    break;
+              function findClickable(labelRe) {
+                try {
+                  var els = document.querySelectorAll('button, [role="button"], a, [role="menuitem"]');
+                  for (var i = 0; i < els.length; i++) {
+                    var txt = (els[i].innerText || '').trim();
+                    if (txt.length > 0 && txt.length < 40 && labelRe.test(txt)) return els[i];
                   }
-                  if (label.indexOf('used') !== -1 || label.indexOf('terpakai') !== -1) {
-                    remaining = Math.round(100 - val / max * 100);
-                    break;
+                } catch (e) {}
+                return null;
+              }
+              function tryAutoOpen() {
+                if (!checkRequested) return;
+                if (autoOpenTries >= MAX_AUTO_OPEN_TRIES) {
+                  checkRequested = false;
+                  return;
+                }
+                autoOpenTries++;
+                if (autoOpenStep === 0) {
+                  var settingsBtn = findClickable(/^(settings|pengaturan)$/i);
+                  if (settingsBtn) {
+                    settingsBtn.click();
+                    autoOpenStep = 1;
+                  }
+                } else if (autoOpenStep === 1) {
+                  var generalTab = findClickable(/^(general|umum)$/i);
+                  if (generalTab) {
+                    generalTab.click();
+                    autoOpenStep = 2;
                   }
                 }
               }
-              var j, l2, l2l;
-              for (j = 0; j < lines.length; j++) {
-                l2 = lines[j].trim();
-                l2l = l2.toLowerCase();
-                if (l2.length > 80) continue;
-                if (l2l.indexOf('reset') !== -1 || l2l.indexOf('refresh') !== -1 ||
-                    l2l.indexOf('berikutnya') !== -1) {
-                  resetText = l2;
-                  break;
+              function tick() {
+                var found = scan();
+                if (found) {
+                  checkRequested = false;
+                  return;
                 }
+                if (checkRequested) tryAutoOpen();
               }
-              var k, l3, l3l;
-              for (k = 0; k < lines.length; k++) {
-                l3 = lines[k].trim();
-                l3l = l3.toLowerCase();
-                if (l3.length > 80) continue;
-                if ((l3l.indexOf('additional') !== -1 || l3l.indexOf('tambahan') !== -1 ||
-                     l3l.indexOf('extra') !== -1) && /\d/.test(l3)) {
-                  extraText = l3;
-                  break;
-                }
-              }
-              if (remaining < 0 && !resetText && !extraText) return;
+              window.__museRequestTokenCheck = function() {
+                checkRequested = true;
+                autoOpenStep = 0;
+                autoOpenTries = 0;
+                tick();
+              };
+              setInterval(tick, 5000);
+              var lastObserverRun = 0;
               try {
-                window.MuseTokenBridge.onTokenFound(remaining, resetText, extraText, isUsage);
+                new MutationObserver(function() {
+                  var now = Date.now();
+                  if (now - lastObserverRun < 2000) return;
+                  lastObserverRun = now;
+                  scan();
+                }).observe(document.body, { childList: true, subtree: true, characterData: true });
               } catch (e) {}
             })();
         """

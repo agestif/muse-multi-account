@@ -14,9 +14,9 @@ Ambil APK terbaru di halaman Releases:
 
 **[Halaman Releases](https://github.com/sansandyy162-stack/muse-multi-account/releases)**
 
-Versi terbaru saat ini **v0.23**, link langsung:
+Versi terbaru saat ini **v0.24**, link langsung:
 
-**[Download v0.23](https://github.com/sansandyy162-stack/muse-multi-account/releases/download/v0.23/MuseMultiAccount-v0.23.apk)**
+**[Download v0.24](https://github.com/sansandyy162-stack/muse-multi-account/releases/download/v0.24/MuseMultiAccount-v0.24.apk)**
 
 Cara pasang:
 
@@ -61,16 +61,16 @@ Syarat: Android 9 ke atas. Ukuran APK sekitar 6 MB.
   login bersifat terakhir diketahui — tidak ada pengecekan
   background. Tahan lama kartu untuk ubah nama, ubah warna, atau
   hapus akun.
-- **Sisa token per akun (v0.23).** Tiap kartu menampilkan bar sisa
+- **Sisa token per akun (v0.23, diperbaiki v0.24).** Tiap kartu menampilkan bar sisa
   token mingguan Muse: persen sisa + bar warna (hijau di atas 50%,
   kuning 20–50%, merah di bawah 20%) + teks reset dan saldo token
   tambahan kalau terbaca. Ketuk **"Cek token"** di kartu untuk
-  membuka layar Usage akun itu dan membaca meternya; kalau berhasil
+  membuka panel Usage akun itu dan membaca meternya; kalau berhasil
   muncul toast mis. "Token Dhy: sisa 26%". Kalau belum pernah
   terbaca, kartu menampilkan "Token: belum terbaca" — aplikasi
   tidak pernah menebak angka. Jujur saja: Muse tidak menyediakan
   API untuk angka ini, jadi pembacaannya best-effort dari tampilan
-  layar Usage dan bisa gagal kalau Muse mengubah tampilannya.
+  panel Usage dan bisa gagal kalau Muse mengubah tampilannya.
 - **Tombol + bisa kirim file.** Lampiran dari chat bisa di-upload
   dari HP.
 - **Download file apa saja.** File dari Muse — termasuk lampiran
@@ -107,15 +107,22 @@ Akun dan sesi loginnya ikut terhapus. Tidak ada tombol undo.
 ### Sisa token
 
 Di tiap kartu akun ada bar token. Supaya angkanya terbaca, ketuk
-**"Cek token"** di kartu itu — sesi akun dibuka langsung ke layar
-Usage muse.ai, aplikasi membaca meternya, lalu kembali ke dashboard
-(ketuk tombol kembali di sesi kalau mau balik ke chat). Kalau
-berhasil, muncul toast "Token <nama>: sisa X%" dan bar di kartu
-terisi. Angka terakhir yang berhasil dibaca tersimpan, jadi
-dashboard tetap menampilkannya walau aplikasi ditutup.
+**"Cek token"** di kartu itu — sesi akun dibuka, aplikasi
+**memandu membuka Settings > General/Umum** (tempat panel Usage
+berada), membaca meternya, lalu kembali ke dashboard (ketuk tombol
+kembali di sesi kalau mau balik ke chat). Kalau berhasil, muncul
+toast "Token <nama>: sisa X%" dan bar di kartu terisi. Angka
+terakhir yang berhasil dibaca tersimpan, jadi dashboard tetap
+menampilkannya walau aplikasi ditutup.
+
+Catatan: meter token BUKAN di URL tersendiri — dia panel di dalam
+dialog Settings > General/Umum. v0.23 sempat membuka URL
+`muse.ai/settings/usage` langsung dan itu kemungkinan besar salah
+alamat; sejak v0.24 aplikasi memakai guided-click (klik Settings
+lalu tab General) seperti versi Windows.
 
 Kalau kartunya masih "belum terbaca", berarti meternya tidak
-ketemu di layar Usage — biasanya karena Muse mengubah tampilan
+ketemu di panel Usage — biasanya karena Muse mengubah tampilan
 halamannya. Coba lagi lain waktu; aplikasi tidak akan menampilkan
 angka tebakan.
 
@@ -230,6 +237,13 @@ Itulah kenapa satu akun bisa tetap login walau akun lain dibuka.
   + fitur sisa token per akun: bar persen sisa + teks reset +
   saldo token tambahan, tombol "Cek token" di tiap kartu
   (best-effort, dibaca dari layar Usage).
+- **v0.24** — Perbaiki "Cek token": meter token ternyata ada di
+  dalam Settings > General/Umum, bukan URL tersendiri — v0.23
+  salah alamat (membuka `muse.ai/settings/usage` langsung).
+  Sekarang aplikasi memandu klik Settings → General/Umum dan
+  memindai panel Usage saat muncul (cara yang sama dengan
+  Windows v1.1.0); ekstraksi difokuskan ke blok Usage + dukung
+  urutan "Terpakai 74%" dan paket unlimited.
 
 ## Buat yang mau ngoprek
 
