@@ -155,10 +155,11 @@ open class MuseActivity : AppCompatActivity() {
                     // TOKEN_JS. Best-effort, diam kalau tidak ketemu.
                     view.evaluateJavascript(TOKEN_JS, null)
                     // "Cek token" dari dashboard (v0.24, diperkuat
-                    // v0.25): minta TOKEN_JS memandu buka Settings →
-                    // General. startTokenCheck() menampilkan toast
-                    // langsung + watchdog 30 detik, dan memanggil
-                    // TOKEN_JS dengan retry (v0.25).
+                    // v0.25, alur v0.28): TOKEN_JS mencoba Server
+                    // Action dulu (tanpa buka Settings), lalu fallback
+                    // memandu buka Settings → General. startTokenCheck()
+                    // menampilkan toast langsung + watchdog 45 detik,
+                    // dan memanggil TOKEN_JS dengan retry (v0.25).
                     if (tokenCheckPending) {
                         tokenCheckPending = false
                         startTokenCheck()
@@ -207,6 +208,9 @@ open class MuseActivity : AppCompatActivity() {
             addJavascriptInterface(NotifyBridge(), "MuseNotifyBridge")
             // Bridge untuk pembaca token (v0.23, lihat TOKEN_JS).
             addJavascriptInterface(TokenBridge(), "MuseTokenBridge")
+            // Bridge deteksi akun (v0.28): nama akun terdeteksi +
+            // status sesi (lihat TOKEN_JS + AccountBridge).
+            addJavascriptInterface(AccountBridge(), "MuseAccountBridge")
             // "Cek token" dari dashboard (v0.24): JANGAN lagi memuat
             // URL settings/usage langsung — koreksi user 3 Des: meter
             // token ada di dalam dialog Settings > General/Umum,
@@ -374,30 +378,34 @@ open class MuseActivity : AppCompatActivity() {
         }
     }
 
-    /** Mulai satu permintaan "Cek token" (v0.25): toast langsung
-     * supaya user tahu aplikasi sedang bekerja (v0.24 diam total
-     * saat guided-click gagal — user melapor "tdk menuju halaman
-     * umum" tanpa tahu apa yang terjadi), lalu panggil TOKEN_JS
-     * dengan retry dan pasang watchdog 30 detik. */
+    /** Mulai satu permintaan "Cek token" (v0.25, alur v0.28):
+     * toast langsung supaya user tahu aplikasi sedang bekerja,
+     * lalu panggil TOKEN_JS dengan retry dan pasang watchdog.
+     * v0.28: jalur utama Server Action dulu (tanpa buka Settings)
+     * — toast awal "Mengecek token…"; kalau Server Action gagal,
+     * TOKEN_JS memberi tahu lewat onTokenDomFallback dan toast
+     * "Membuka Settings…" muncul saat alur DOM mulai. Watchdog
+     * 45 detik total (10 detik Server Action + ~29 detik alur DOM
+     * terburuk + margin). */
     private fun startTokenCheck() {
         if (!::webView.isInitialized) return
         tokenCheckActive = true
         tokenCheckFound = false
         tokenCheckRetryCount = 0
-        Toast.makeText(this, "Membuka Settings…", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "Mengecek token…", Toast.LENGTH_SHORT).show()
         tokenCheckWatchdog?.let { tokenCheckHandler.removeCallbacks(it) }
         val watchdog = Runnable {
             if (tokenCheckActive && !tokenCheckFound) {
                 tokenCheckActive = false
                 Toast.makeText(
                     this,
-                    "Tidak bisa membuka Settings otomatis — buka sendiri Settings → General",
+                    "Token belum terbaca — buka sendiri Settings → General",
                     Toast.LENGTH_LONG,
                 ).show()
             }
         }
         tokenCheckWatchdog = watchdog
-        tokenCheckHandler.postDelayed(watchdog, 30_000)
+        tokenCheckHandler.postDelayed(watchdog, 45_000)
         requestTokenCheck()
     }
 
@@ -770,6 +778,56 @@ open class MuseActivity : AppCompatActivity() {
                 ).show()
             }
         }
+
+        /** Server Action gagal → TOKEN_JS lanjut ke alur DOM v0.27:
+         * beri tahu user bahwa aplikasi sekarang membuka Settings
+         * (toast "Membuka Settings…" hanya untuk jalur ini — jalur
+         * Server Action yang berhasil tidak pernah menampilkannya). */
+        @JavascriptInterface
+        fun onTokenDomFallback() {
+            if (!tokenCheckActive) return
+            runOnUiThread {
+                Toast.makeText(
+                    this@MuseActivity,
+                    "Membuka Settings…",
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+        }
+    }
+
+    /**
+     * Dipanggil halaman web lewat JavascriptInterface
+     * "MuseAccountBridge" (v0.28, lihat TOKEN_JS): nama akun yang
+     * terdeteksi dari judul tab + status sesi dari /api/session.
+     * Disimpan per akun di DashboardStore; dashboard menampilkan
+     * nama terdeteksi sebagai SUBTITLE dan status sesi sebagai pill
+     * tambahan. Nama MANUAL user TIDAK pernah diganti oleh ini.
+     */
+    private inner class AccountBridge {
+        @JavascriptInterface
+        fun onIdentityDetected(name: String) {
+            val slotId =
+                AccountRegistry.slots.firstOrNull {
+                    it.activity == this@MuseActivity::class.java
+                }?.id ?: return
+            DashboardStore.setDetectedName(this@MuseActivity, slotId, name)
+        }
+
+        @JavascriptInterface
+        fun onSessionStatus(vmState: String, vmName: String, expired: Boolean) {
+            val slotId =
+                AccountRegistry.slots.firstOrNull {
+                    it.activity == this@MuseActivity::class.java
+                }?.id ?: return
+            DashboardStore.setSessionStatus(
+                this@MuseActivity,
+                slotId,
+                vmState,
+                vmName,
+                expired,
+            )
+        }
     }
 
     /** Simpan byte ke folder Downloads publik. Android 10+ pakai
@@ -921,6 +979,29 @@ open class MuseActivity : AppCompatActivity() {
          * berkala + MutationObserver (throttle 2 detik), dedupe
          * bridge, dukungan "Terpakai 74%", dan "belum terbaca"
          * tanpa angka tebakan.
+         *
+         * v0.28 (user 3 Des: terapkan cara baca token ala Server
+         * Action dari proyek referensi muse-multi — tekniknya
+         * dipelajari, kode ditulis ulang sendiri, bukan salinan):
+         * JALUR UTAMA BARU — Server Action `fetchSubscriptionAction`
+         * (POST '/' + header Next-Action, actionId dicari runtime
+         * dari bundle /_next/static/, fallback ID hardcode yang bisa
+         * basi saat muse.ai redeploy), respons RSC diparse cari objek
+         * "subscription" → persen weekly, reset, plan, token tambahan.
+         * TIDAK membuka menu Settings sama sekali. Timeout 10 detik;
+         * kalau gagal/tidak ada data → alur DOM v0.27 di bawah tetap
+         * jalan sebagai fallback (watchdog Kotlin jadi 45 detik total).
+         * Auto-sync senyap sekali per halaman (~1,5 detik setelah
+         * load) supaya bar token terisi tanpa menekan tombol.
+         * Plus deteksi akun (v0.28, teknik referensi yang sama):
+         * nama akun dari judul tab "Chat — <nama>" (fallback elemen
+         * identity di panel status) + status sesi dari intersepsi
+         * fetch /api/session (vm_state/vm_name, 401 = kedaluwarsa) —
+         * keduanya dikirim lewat bridge "MuseAccountBridge" dan
+         * tampil di kartu dashboard sebagai subtitle + pill.
+         * Intersepsi fetch minimal & pass-through: request apa pun
+         * tidak diubah/diblokir, hanya respons /api/session yang
+         * di-clone dan dibaca.
          */
         private const val TOKEN_JS = """
             (function() {
@@ -940,10 +1021,74 @@ open class MuseActivity : AppCompatActivity() {
               var MENU_MS = 6000;
               var GENERAL_MS = 5000;
               var DIALOG_MS = 10000;
+              // Jalur Server Action (v0.28): timeout 10 detik per
+              // percobaan; ID cadangan di bawah bisa basi saat
+              // muse.ai redeploy — resolusi runtime yang utama.
+              var SA_TIMEOUT_MS = 10000;
+              var FALLBACK_SUB_ACTION_ID = '406cd44441421b58cea8309747129141947de9f499';
+              var lastSessionKey = '';
+              var lastIdentity = '';
               function now() { return Date.now(); }
               function clean(s, max) {
                 return String(s || '').replace(/\s+/g, ' ').trim().slice(0, max || 120);
               }
+              // Intersepsi fetch MINIMAL (v0.28, untuk status sesi):
+              // pass-through penuh — request tidak diubah/diblokir
+              // sama sekali; hanya respons yang URL-nya mengandung
+              // /api/session yang di-clone lalu dibaca JSON-nya
+              // (vm_state/vm_name, 401 = sesi kedaluwarsa). Fetch
+              // aslinya disimpan di __museRawFetch supaya jalur
+              // Server Action memakai yang asli, bukan yang terbungkus.
+              function parseSessionResponse(status, data) {
+                var vmState = '';
+                var vmName = '';
+                if (data && typeof data === 'object') {
+                  var s = data.vm_state || data.status;
+                  if (s !== undefined && s !== null) vmState = String(s);
+                  if (data.vm_name !== undefined && data.vm_name !== null) vmName = String(data.vm_name);
+                }
+                return { vmState: vmState, vmName: vmName, expired: status === 401 };
+              }
+              window.__museParseSession = parseSessionResponse;
+              function sendSessionStatus(vmState, vmName, expired) {
+                var key = (vmState || '') + '|' + (vmName || '') + '|' + (expired ? '1' : '0');
+                if (key === lastSessionKey) return;
+                lastSessionKey = key;
+                try {
+                  if (window.MuseAccountBridge && window.MuseAccountBridge.onSessionStatus) {
+                    window.MuseAccountBridge.onSessionStatus(vmState || '', vmName || '', !!expired);
+                  }
+                } catch (e) {}
+              }
+              try {
+                if (!window.__museFetchWrapped) {
+                  window.__museFetchWrapped = true;
+                  window.__museRawFetch = window.fetch.bind(window);
+                  window.fetch = function() {
+                    var args = arguments;
+                    var url = '';
+                    try { url = typeof args[0] === 'string' ? args[0] : (args[0] && args[0].url) || ''; } catch (e) {}
+                    var p;
+                    try { p = window.__museRawFetch.apply(window, args); }
+                    catch (e) { return Promise.reject(e); }
+                    try {
+                      if (url && url.indexOf('/api/session') !== -1) {
+                        p.then(function(res) {
+                          try {
+                            res.clone().json().then(function(d) {
+                              var parsed = parseSessionResponse(res.status, d);
+                              sendSessionStatus(parsed.vmState, parsed.vmName, parsed.expired);
+                            }).catch(function() {
+                              if (res.status === 401) sendSessionStatus('', '', true);
+                            });
+                          } catch (e) {}
+                        }).catch(function() {});
+                      }
+                    } catch (e) {}
+                    return p;
+                  };
+                }
+              } catch (e) {}
               function visible(el) {
                 try {
                   if (!el.getClientRects || el.getClientRects().length === 0) return false;
@@ -1250,31 +1395,242 @@ open class MuseActivity : AppCompatActivity() {
                 };
               }
               window.__museTokenExtract = parseDialogText;
+              // Satu jalur kirim hasil ke aplikasi (v0.28), dipakai
+              // scan DOM di bawah DAN jalur Server Action — dedupe di
+              // sini supaya angka yang sama tidak dikirim dua kali.
+              // remainingPct null (hanya token tambahan yang terbaca)
+              // dikirim sebagai -1: bridge menyimpan teks reset/extra
+              // tapi mempertahankan persen lama (lihat TokenBridge).
+              function emitParsed(data, isUsagePage) {
+                if (!data) return false;
+                var key = JSON.stringify([
+                  data.remainingPct, data.usedPct, data.resetText,
+                  data.additionalText, data.unlimited, data.plan
+                ]);
+                if (key === lastSentKey) return true;
+                lastSentKey = key;
+                var remaining = -1;
+                if (data.remainingPct !== null && data.remainingPct !== undefined) remaining = Math.round(data.remainingPct);
+                else if (data.unlimited) remaining = 100;
+                var extra = data.additionalText || '';
+                if (data.plan) extra = extra ? data.plan + ' plan \u2022 ' + extra : data.plan + ' plan';
+                if (data.unlimited) extra = extra ? 'Tanpa batas \u2022 ' + extra : 'Tanpa batas';
+                try {
+                  window.MuseTokenBridge.onTokenFound(remaining, data.resetText || '', extra, !!isUsagePage);
+                } catch (e) {}
+                return true;
+              }
               function scan() {
                 try {
                   var txt = dialogText();
                   if (!txt) return false;
                   var data = parseDialogText(txt);
                   if (!data) return false;
-                  var key = JSON.stringify([
-                    data.remainingPct, data.usedPct, data.resetText,
-                    data.additionalText, data.unlimited, data.plan
-                  ]);
-                  if (key === lastSentKey) return true;
-                  lastSentKey = key;
-                  var remaining = data.remainingPct;
-                  if (remaining === null && data.unlimited) remaining = 100;
-                  if (remaining !== null) remaining = Math.round(remaining);
-                  var extra = data.additionalText || '';
-                  if (data.plan) extra = extra ? data.plan + ' plan \u2022 ' + extra : data.plan + ' plan';
-                  if (data.unlimited) extra = extra ? 'Tanpa batas \u2022 ' + extra : 'Tanpa batas';
-                  try {
-                    window.MuseTokenBridge.onTokenFound(remaining, data.resetText, extra, true);
-                  } catch (e) {}
-                  return true;
+                  return emitParsed(data, true);
                 } catch (e) {
                   return false;
                 }
+              }
+              // ---- Jalur utama v0.28: Server Action fetchSubscriptionAction ----
+              // muse.ai dibangun di Next.js — panel Usage yang sama ternyata
+              // juga disajikan lewat Server Action: POST ke '/' dengan header
+              // Next-Action mengembalikan teks RSC yang memuat objek
+              // "subscription" lengkap (persen, reset, plan, token tambahan).
+              // TIDAK perlu membuka menu Settings sama sekali. Teknik
+              // dipelajari dari proyek referensi muse-multi, ditulis ulang
+              // dengan kode sendiri; kalau muse.ai mengganti framework/
+              // endpoint, jalur ini mati dan fallback DOM v0.27 yang jalan.
+              function parseSubscriptionObject(sub) {
+                if (!sub || typeof sub !== 'object') return null;
+                var usage = (sub.usage && typeof sub.usage === 'object') ? sub.usage : {};
+                var weeklyPct = null;
+                if (typeof usage.percentUsed === 'number' && isFinite(usage.percentUsed)) weeklyPct = Math.round(usage.percentUsed);
+                if (weeklyPct === null && typeof sub.usageRowValueLabel === 'string') {
+                  var wm = sub.usageRowValueLabel.match(/(\d{1,3}(?:\.\d+)?)\s*%/);
+                  if (wm) weeklyPct = Math.round(parseFloat(wm[1]));
+                }
+                if (weeklyPct !== null && (weeklyPct < 0 || weeklyPct > 100)) weeklyPct = null;
+                var resetText = '';
+                if (typeof sub.statusSubtitle === 'string' && sub.statusSubtitle.trim()) {
+                  var rs = sub.statusSubtitle.replace(/^weekly\s+limit\s+resets?(?:\s+on)?\s+/i, '').replace(/^resets?(?:\s+on)?\s+/i, '').trim();
+                  if (rs) resetText = 'Reset ' + clean(rs, 60);
+                } else if (typeof usage.resetsAt === 'number' && usage.resetsAt > 0) {
+                  try {
+                    var d = new Date(usage.resetsAt * 1000);
+                    resetText = 'Reset ' + d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+                  } catch (e) {}
+                }
+                var plan = '';
+                var planRaw = '';
+                if (typeof sub.usageRowLabel === 'string' && sub.usageRowLabel.trim()) planRaw = sub.usageRowLabel.trim();
+                else if (sub.tier && typeof sub.tier.name === 'string') planRaw = sub.tier.name.trim();
+                if (planRaw) {
+                  plan = planRaw.replace(/\s+plan$/i, '').trim();
+                  if (plan) plan = plan.charAt(0).toUpperCase() + plan.slice(1);
+                }
+                var addPct = null;
+                var addLeft = '';
+                var additionalText = '';
+                if (typeof sub.topupRowValueLabel === 'string' && sub.topupRowValueLabel.trim()) {
+                  additionalText = clean(sub.topupRowValueLabel, 140);
+                  var am = sub.topupRowValueLabel.match(/(\d{1,3}(?:\.\d+)?)\s*%\s*used(?:\s*\(([^)]+)\))?/i);
+                  if (am) {
+                    addPct = Math.round(parseFloat(am[1]));
+                    if (am[2]) addLeft = clean(am[2], 60);
+                  }
+                }
+                if (addPct === null && typeof sub.topupTotal === 'number' && sub.topupTotal > 0 && typeof sub.topupBalance === 'number') {
+                  addPct = Math.max(0, Math.min(100, Math.round((1 - (sub.topupBalance / sub.topupTotal)) * 100)));
+                }
+                if (addLeft && additionalText.indexOf(addLeft) === -1) additionalText = (additionalText + ' (' + addLeft + ')').trim();
+                var unlimited = false;
+                if (usage.unlimited === true || sub.unlimited === true) unlimited = true;
+                else {
+                  var probe = ((typeof sub.usageRowLabel === 'string') ? sub.usageRowLabel : '') + ' ' +
+                    ((typeof sub.statusSubtitle === 'string') ? sub.statusSubtitle : '') + ' ' +
+                    ((typeof sub.topupRowLabel === 'string') ? sub.topupRowLabel : '');
+                  if (/unlimited/i.test(probe)) unlimited = true;
+                }
+                if (weeklyPct === null && addPct === null && !unlimited) return null;
+                return {
+                  remainingPct: weeklyPct === null ? null : 100 - weeklyPct,
+                  usedPct: weeklyPct,
+                  plan: plan,
+                  resetText: resetText,
+                  additionalText: additionalText,
+                  extraUsedPct: addPct,
+                  unlimited: !!unlimited
+                };
+              }
+              window.__museParseSubscription = parseSubscriptionObject;
+              function findSubscriptionIn(node, depth) {
+                if (!node || depth > 4 || typeof node !== 'object') return null;
+                if (node.subscription && typeof node.subscription === 'object') return node.subscription;
+                if (Array.isArray(node)) {
+                  for (var i = 0; i < node.length; i++) {
+                    var hit = findSubscriptionIn(node[i], depth + 1);
+                    if (hit) return hit;
+                  }
+                  return null;
+                }
+                for (var k in node) {
+                  if (!Object.prototype.hasOwnProperty.call(node, k)) continue;
+                  var v = node[k];
+                  if (v && typeof v === 'object') {
+                    var h2 = findSubscriptionIn(v, depth + 1);
+                    if (h2) return h2;
+                  }
+                }
+                return null;
+              }
+              function extractBalancedJson(text, openIdx) {
+                var depth = 0;
+                var inStr = false;
+                var esc = false;
+                for (var i = openIdx; i < text.length; i++) {
+                  var ch = text[i];
+                  if (inStr) {
+                    if (esc) esc = false;
+                    else if (ch === '\\') esc = true;
+                    else if (ch === '"') inStr = false;
+                  } else {
+                    if (ch === '"') inStr = true;
+                    else if (ch === '{') depth++;
+                    else if (ch === '}') {
+                      depth--;
+                      if (depth === 0) return text.slice(openIdx, i + 1);
+                    }
+                  }
+                }
+                return null;
+              }
+              function parseRscText(text) {
+                var raw = String(text || '');
+                if (!raw || raw.indexOf('"subscription"') === -1) return null;
+                var lines = raw.split(/\r?\n/);
+                for (var i = 0; i < lines.length; i++) {
+                  var line = lines[i].trim();
+                  var colonIdx = line.indexOf(':');
+                  var jsonPart = (colonIdx > 0 && colonIdx <= 4) ? line.slice(colonIdx + 1) : line;
+                  if (jsonPart.charAt(0) !== '{' && jsonPart.charAt(0) !== '[') continue;
+                  try {
+                    var parsed = JSON.parse(jsonPart);
+                    var sub = findSubscriptionIn(parsed, 0);
+                    if (sub) return parseSubscriptionObject(sub);
+                  } catch (e) {}
+                }
+                try {
+                  var keyIdx = raw.indexOf('"subscription"');
+                  var braceIdx = raw.indexOf('{', raw.indexOf(':', keyIdx));
+                  if (braceIdx !== -1) {
+                    var objJson = extractBalancedJson(raw, braceIdx);
+                    if (objJson) return parseSubscriptionObject(JSON.parse(objJson));
+                  }
+                } catch (e) {}
+                return null;
+              }
+              window.__museParseRsc = parseRscText;
+              function resolveSubscriptionActionId() {
+                if (window.__museSubActionId) return Promise.resolve(window.__museSubActionId);
+                var rawFetch = window.__museRawFetch || window.fetch.bind(window);
+                var list = [];
+                try {
+                  var scripts = document.querySelectorAll('script[src*="/_next/static/"]');
+                  for (var i = 0; i < scripts.length; i++) {
+                    if (scripts[i].src) list.push(scripts[i].src);
+                  }
+                } catch (e) {}
+                var chain = Promise.resolve(null);
+                list.forEach(function(src) {
+                  chain = chain.then(function(found) {
+                    if (found) return found;
+                    return rawFetch(src, { cache: 'force-cache' }).then(function(r) { return r.text(); }).then(function(txt) {
+                      var idx = txt.indexOf('fetchSubscriptionAction');
+                      if (idx === -1) return null;
+                      var head = txt.slice(Math.max(0, idx - 4000), idx);
+                      var m = head.match(/["']([0-9a-f]{40,42})["']/g);
+                      if (m && m.length) {
+                        var last = m[m.length - 1].replace(/["']/g, '');
+                        window.__museSubActionId = last;
+                        return last;
+                      }
+                      return null;
+                    }).catch(function() { return null; });
+                  });
+                });
+                return chain.then(function(found) {
+                  if (found) return found;
+                  window.__museSubActionId = FALLBACK_SUB_ACTION_ID;
+                  return FALLBACK_SUB_ACTION_ID;
+                });
+              }
+              function fetchQuotaDirect(isManual) {
+                if (window.__museQuotaFetching) return Promise.resolve(false);
+                if (!location.hostname || location.hostname.indexOf('muse.ai') === -1) return Promise.resolve(false);
+                window.__museQuotaFetching = true;
+                var rawFetch = window.__museRawFetch || window.fetch.bind(window);
+                return resolveSubscriptionActionId().then(function(actionId) {
+                  return rawFetch('/', {
+                    method: 'POST',
+                    credentials: 'include',
+                    headers: {
+                      'Accept': 'text/x-component',
+                      'Content-Type': 'text/plain;charset=UTF-8',
+                      'Next-Action': actionId
+                    },
+                    body: JSON.stringify([{ includeAgreement: false }])
+                  });
+                }).then(function(res) {
+                  if (!res || !res.ok) return false;
+                  return res.text().then(function(txt) {
+                    var parsed = parseRscText(txt);
+                    if (parsed) return emitParsed(parsed, !!isManual);
+                    return false;
+                  });
+                }).catch(function() { return false; }).then(function(ok) {
+                  window.__museQuotaFetching = false;
+                  return ok;
+                });
               }
               // Gagal total: tutup sisa menu/dialog dengan Escape supaya UI
               // tidak nyangkut setengah terbuka (menu drawer / dialog Settings
@@ -1389,12 +1745,76 @@ open class MuseActivity : AppCompatActivity() {
                 if (checkRequested) step();
               }
               window.__museRequestTokenCheck = function() {
-                checkRequested = true;
-                burgerTried = false;
-                profileTried = false;
-                setPhase(0, ENTRY_MS);
-                tick();
+                // Jalur utama v0.28: Server Action dulu — tanpa membuka
+                // Settings sama sekali. Timeout 10 detik; kalau gagal /
+                // tidak ada data, lanjut ke alur DOM v0.27 (fase 0).
+                var settled = false;
+                var timer = setTimeout(function() {
+                  if (!settled) { settled = true; startDomCheck(); }
+                }, SA_TIMEOUT_MS);
+                try {
+                  fetchQuotaDirect(true).then(function(ok) {
+                    if (settled) return;
+                    settled = true;
+                    clearTimeout(timer);
+                    if (ok) { checkRequested = false; return; }
+                    startDomCheck();
+                  }).catch(function() {
+                    if (settled) return;
+                    settled = true;
+                    clearTimeout(timer);
+                    startDomCheck();
+                  });
+                } catch (e) {
+                  if (!settled) { settled = true; clearTimeout(timer); startDomCheck(); }
+                }
+                function startDomCheck() {
+                  try {
+                    if (window.MuseTokenBridge && window.MuseTokenBridge.onTokenDomFallback) window.MuseTokenBridge.onTokenDomFallback();
+                  } catch (e) {}
+                  checkRequested = true;
+                  burgerTried = false;
+                  profileTried = false;
+                  setPhase(0, ENTRY_MS);
+                  tick();
+                }
               };
+              // Deteksi nama akun yang sedang login (v0.28, teknik dari
+              // proyek referensi muse-multi): judul tab berpola
+              // "Chat — <nama>", fallback elemen identity di panel
+              // status. Nama MANUAL user tetap label utama di dashboard;
+              // yang terdeteksi ini hanya subtitle. Dedupe: hanya kirim
+              // kalau berubah (dan bukan sekadar kata "Muse").
+              function parseIdentityTitle(title) {
+                var mm = String(title || '').match(/Chat\s*[—\-]\s*(.+)$/i);
+                if (!mm || !mm[1]) return null;
+                var n = mm[1].replace(/\s+/g, ' ').trim().slice(0, 60);
+                if (!n || n.toLowerCase() === 'muse') return null;
+                return n;
+              }
+              window.__museParseIdentityTitle = parseIdentityTitle;
+              function detectIdentity() {
+                try {
+                  var name = parseIdentityTitle(document.title || '');
+                  if (!name) {
+                    var idEl = null;
+                    try {
+                      idEl = document.querySelector('[data-testid="hatch-status-panel-sliding-surface"] [data-testid*="identity"], header [data-testid*="user"]');
+                    } catch (e) {}
+                    if (idEl && idEl.textContent) name = idEl.textContent.trim().split('\n')[0].trim();
+                  }
+                  if (name) name = name.replace(/\s+/g, ' ').trim().slice(0, 60);
+                  if (!name || name.toLowerCase() === 'muse') return;
+                  if (name === lastIdentity) return;
+                  lastIdentity = name;
+                  try {
+                    if (window.MuseAccountBridge && window.MuseAccountBridge.onIdentityDetected) {
+                      window.MuseAccountBridge.onIdentityDetected(name);
+                    }
+                  } catch (e) {}
+                } catch (e) {}
+              }
+              window.__museDetectIdentity = detectIdentity;
               setInterval(tick, 400);
               var lastObserverRun = 0;
               try {
@@ -1403,8 +1823,21 @@ open class MuseActivity : AppCompatActivity() {
                   if (n - lastObserverRun < 2000) return;
                   lastObserverRun = n;
                   scan();
+                  detectIdentity();
                 }).observe(document.body, { childList: true, subtree: true, characterData: true });
               } catch (e) {}
+              // Sinkronisasi token senyap sekali per halaman (v0.28):
+              // bar token terisi tanpa menekan tombol. Hanya Server
+              // Action (tanpa buka Settings), sekali saja, ~1,5 detik
+              // setelah halaman dimuat.
+              if (!window.__museInitialSyncScheduled) {
+                window.__museInitialSyncScheduled = true;
+                setTimeout(function() {
+                  try { fetchQuotaDirect(false); } catch (e) {}
+                }, 1500);
+              }
+              // Deteksi nama sekali setelah halaman tenang.
+              setTimeout(function() { detectIdentity(); }, 2500);
             })();
         """
         private const val PREFS_SWITCH_POS = "switch_button_pos"

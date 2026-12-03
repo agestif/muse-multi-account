@@ -14,9 +14,9 @@ Ambil APK terbaru di halaman Releases:
 
 **[Halaman Releases](https://github.com/sansandyy162-stack/muse-multi-account/releases)**
 
-Versi terbaru saat ini **v0.27**, link langsung:
+Versi terbaru saat ini **v0.28**, link langsung:
 
-**[Download v0.27](https://github.com/sansandyy162-stack/muse-multi-account/releases/download/v0.27/MuseMultiAccount-v0.27.apk)**
+**[Download v0.28](https://github.com/sansandyy162-stack/muse-multi-account/releases/download/v0.28/MuseMultiAccount-v0.28.apk)**
 
 Cara pasang:
 
@@ -51,26 +51,35 @@ Syarat: Android 9 ke atas. Ukuran APK sekitar 6 MB.
   nama akun itu (misal judulnya "Dhy", isinya cuplikan jawaban).
   Ketuk notifikasi untuk langsung membuka sesi akun itu.
   Sejak v0.19 notifikasi live sudah terverifikasi jalan.
-- **Dashboard akun (v0.23).** Menu utama menampilkan 4 tile
+- **Dashboard akun (v0.23, v0.28).** Menu utama menampilkan 4 tile
   ringkasan (jumlah akun, yang online, balasan hari ini, belum
   dibaca) dan satu kartu per akun: titik warna + nama + badge status
   (Online / Perlu login / AKTIF), mini-stat (balasan hari ini,
   belum dibaca, terakhir dibuka), bar sisa token, dan aksi cepat
-  (Buka, Bisukan, Cek token). Kartu diurutkan: akun
-  aktif dulu, lalu yang ada belum dibaca, lalu sisanya. Status
-  login bersifat terakhir diketahui — tidak ada pengecekan
-  background. Tahan lama kartu untuk ubah nama, ubah warna, atau
-  hapus akun.
-- **Sisa token per akun (v0.23, diperbaiki v0.24, v0.25, v0.26, v0.27).** Tiap kartu menampilkan bar sisa
+  (Buka, Bisukan, Cek token). Sejak v0.28, kartu juga menampilkan
+  **nama akun yang terdeteksi** dari judul tab ("Chat — <nama>")
+  sebagai subtitle di bawah nama manual — nama manual tetap label
+  utama — dan **pill status sesi** dari /api/session (keadaan VM,
+  atau "Sesi kedaluwarsa" merah kalau sesi sudah mati). Kartu
+  diurutkan: akun aktif dulu, lalu yang ada belum dibaca, lalu
+  sisanya. Status login bersifat terakhir diketahui — tidak ada
+  pengecekan background. Tahan lama kartu untuk ubah nama, ubah
+  warna, atau hapus akun.
+- **Sisa token per akun (v0.23, diperbaiki v0.24, v0.25, v0.26, v0.27, v0.28).** Tiap kartu menampilkan bar sisa
   token mingguan Muse: persen sisa + bar warna (hijau di atas 50%,
   kuning 20–50%, merah di bawah 20%) + teks reset dan saldo token
   tambahan kalau terbaca. Ketuk **"Cek token"** di kartu untuk
-  membuka panel Usage akun itu dan membaca meternya; kalau berhasil
-  muncul toast mis. "Token Dhy: sisa 26%". Kalau belum pernah
+  membaca meternya; kalau berhasil muncul toast mis. "Token Dhy:
+  sisa 54%". Sejak v0.28, pembacaan memakai **dua jalur**: jalur
+  utama Server Action `fetchSubscriptionAction` (tanpa membuka menu
+  Settings sama sekali — kuota dibaca langsung dari sesi login dan
+  bar token terisi sendiri ~1,5 detik setelah sesi dibuka), dan
+  kalau jalur itu gagal, aplikasi kembali memandu membuka
+  Settings > General/Umum seperti v0.27. Kalau belum pernah
   terbaca, kartu menampilkan "Token: belum terbaca" — aplikasi
   tidak pernah menebak angka. Jujur saja: Muse tidak menyediakan
-  API untuk angka ini, jadi pembacaannya best-effort dari tampilan
-  panel Usage dan bisa gagal kalau Muse mengubah tampilannya.
+  API untuk angka ini, jadi pembacaannya best-effort dan bisa gagal
+  kalau Muse mengubah layanannya.
 - **Tombol + bisa kirim file.** Lampiran dari chat bisa di-upload
   dari HP.
 - **Download file apa saja.** File dari Muse — termasuk lampiran
@@ -107,12 +116,17 @@ Akun dan sesi loginnya ikut terhapus. Tidak ada tombol undo.
 ### Sisa token
 
 Di tiap kartu akun ada bar token. Supaya angkanya terbaca, ketuk
-**"Cek token"** di kartu itu — sesi akun dibuka, aplikasi
-**memandu membuka Settings > General/Umum** (tempat panel Usage
-berada), membaca meternya, lalu kembali ke dashboard (ketuk tombol
-kembali di sesi kalau mau balik ke chat). Kalau berhasil, muncul
-toast "Token <nama>: sisa X%" dan bar di kartu terisi. Angka
-terakhir yang berhasil dibaca tersimpan, jadi dashboard tetap
+**"Cek token"** di kartu itu — sejak v0.28 aplikasi **tidak lagi
+perlu membuka Settings**: kuota dibaca lewat Server Action
+`fetchSubscriptionAction` di sesi login akun itu (tanpa membuka
+menu apa pun), dan bar token biasanya sudah terisi sendiri ~1,5
+detik setelah sesi dibuka. Kalau berhasil, muncul toast "Token
+<nama>: sisa X%" dan bar di kartu terisi. Kalau jalur Server Action
+gagal (mis. Muse mengubah layanannya), aplikasi kembali memandu
+membuka Settings > General/Umum seperti v0.27 — toast "Membuka
+Settings…" muncul saat panduan itu mulai, dan kalau setelah 45
+detik panel Usage belum terbaca muncul toast agar dibuka sendiri.
+Angka terakhir yang berhasil dibaca tersimpan, jadi dashboard tetap
 menampilkannya walau aplikasi ditutup.
 
 Catatan: meter token BUKAN di URL tersendiri — dia panel di dalam
@@ -145,7 +159,22 @@ dulu, fallback event mouse sintetis di titik tengah).
 Tiap langkah ditunggu polling interval pendek + timeout
 sendiri (total ~29 detik, masih di dalam watchdog 30 detik);
 kalau gagal total, sisa menu/dialog ditutup dengan Escape
-supaya UI tidak nyangkut setengah terbuka.
+supaya UI tidak nyangkut setengah terbuka. **v0.28 menambah
+jalur utama baru** (teknik dipelajari dari proyek referensi
+muse-multi gustitriprayoga, diimplementasikan ulang dengan
+kode sendiri): kuota dibaca lewat Server Action
+`fetchSubscriptionAction` — POST ke `/` dengan header
+`Next-Action` (ID action dicari runtime dari bundle
+`/_next/static/`, ada ID cadangan yang bisa basi saat muse.ai
+redeploy), respons RSC diparse cari objek `subscription`
+(persen mingguan, reset, plan, token tambahan). Jalur ini
+tidak membuka menu apa pun dan jalan otomatis ~1,5 detik
+setelah sesi dibuka; kalau gagal/timeout 10 detik, alur DOM
+v0.27 tetap jalan sebagai fallback dan watchdog jadi 45 detik
+total. Harness Node 38/38 lolos (termasuk teks RSC contoh →
+sisa 54% + reset Dec 4 + 29B tokens left, dan gagal Server
+Action → fallback DOM tetap membaca dialog "Terpakai 74%" →
+sisa 26%).
 
 Kalau kartunya masih "belum terbaca", berarti meternya tidak
 ketemu di panel Usage — biasanya karena Muse mengubah tampilan
@@ -212,10 +241,12 @@ Itulah kenapa satu akun bisa tetap login walau akun lain dibuka.
 - **Notifikasi juga best-effort.** Deteksinya mengawasi tombol Stop
   di halaman muse.ai; kalau tampilan halaman berubah, notif bisa
   tidak muncul.
-- **Sisa token juga best-effort.** Angkanya dibaca dari tampilan
-  layar Usage di dalam sesi login tiap akun — tidak ada API resmi.
-  Kalau Muse mengubah tampilan Usage, bar token menampilkan
-  "belum terbaca" sampai pembacaan berhasil lagi.
+- **Sisa token juga best-effort.** Angkanya dibaca dari dalam sesi
+  login tiap akun — sejak v0.28 lewat Server Action
+  `fetchSubscriptionAction` (tanpa buka menu), fallback-nya dari
+  tampilan layar Usage. Tidak ada API resmi. Kalau Muse mengubah
+  layanannya, bar token menampilkan "belum terbaca" sampai
+  pembacaan berhasil lagi.
 
 ## Yang berubah di tiap versi
 
@@ -306,6 +337,19 @@ Itulah kenapa satu akun bisa tetap login walau akun lain dibuka.
   sebelumnya. Harness Node 28/28 lolos (termasuk teks
   screenshot user "46% used" → sisa 54% + reset Dec 4 +
   29B tokens left).
+- **v0.28** — "Cek token" kini jalur utama Server Action
+  `fetchSubscriptionAction` (teknik dari proyek referensi
+  muse-multi gustitriprayoga, diimplementasikan ulang dengan
+  kode sendiri): POST ke `/` + header `Next-Action`, respons
+  RSC diparse cari objek `subscription` — tanpa membuka menu
+  Settings sama sekali. Auto-sync senyap ~1,5 detik setelah
+  sesi dibuka; kalau gagal/timeout 10 detik, alur DOM v0.27
+  tetap jalan sebagai fallback (watchdog 45 detik total).
+  Plus update UI: nama akun terdeteksi dari judul tab
+  ("Chat — <nama>") sebagai subtitle kartu (nama manual tetap
+  label utama), dan pill status sesi dari /api/session
+  (keadaan VM, atau "Sesi kedaluwarsa" merah kalau 401).
+  Harness Node 38/38 lolos.
 
 ## Buat yang mau ngoprek
 

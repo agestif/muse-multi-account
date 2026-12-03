@@ -169,6 +169,98 @@ object DashboardStore {
 
     fun clearSlot(context: Context, slotId: String) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit().remove("stat_$slotId").remove("token_$slotId").apply()
+            .edit().remove("stat_$slotId").remove("token_$slotId")
+            .remove("acct_$slotId").apply()
+    }
+
+    /**
+     * Info akun yang terdeteksi dari sesi loginnya (v0.28), disimpan
+     * terpisah dari Stats supaya format lama tetap kebaca.
+     * Key "acct_<slotId>" =
+     * "detectedName|vmState|vmName|expired|updatedAt".
+     *
+     * - detectedName: nama akun dari judul tab "Chat — <nama>"
+     *   (lihat TOKEN_JS di MuseActivity). HANYA subtitle di kartu
+     *   dashboard — nama manual user TIDAK pernah diganti ini.
+     * - vmState/vmName: status sesi dari /api/session (intersepsi
+     *   fetch di TOKEN_JS). expired = HTTP 401 dari /api/session.
+     *   Last-known seperti status login: kalau /api/session tidak
+     *   terpanggil saat sesi dibuka, nilai lama tetap dipakai.
+     */
+    data class AccountInfo(
+        val detectedName: String = "",
+        val vmState: String = "",
+        val vmName: String = "",
+        val sessionExpired: Boolean = false,
+        val updatedAt: Long = 0L,
+    )
+
+    fun getAccountInfo(context: Context, slotId: String): AccountInfo {
+        val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString("acct_$slotId", null) ?: return AccountInfo()
+        val parts = raw.split("|")
+        if (parts.size != 5) return AccountInfo()
+        return AccountInfo(
+            detectedName = parts[0],
+            vmState = parts[1],
+            vmName = parts[2],
+            sessionExpired = parts[3] == "1",
+            updatedAt = parts[4].toLongOrNull() ?: 0L,
+        )
+    }
+
+    fun saveAccountInfo(context: Context, slotId: String, info: AccountInfo) {
+        val clean = { s: String ->
+            s.replace("|", " ").replace("\n", " ").trim().take(60)
+        }
+        val raw = listOf(
+            clean(info.detectedName),
+            clean(info.vmState).take(40),
+            clean(info.vmName).take(40),
+            if (info.sessionExpired) "1" else "0",
+            info.updatedAt.toString(),
+        ).joinToString("|")
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putString("acct_$slotId", raw).apply()
+    }
+
+    /** Nama terdeteksi berubah → simpan; sama seperti sebelumnya
+     * atau kosong → tidak ditulis (dedupe, hemat tulis disk). */
+    fun setDetectedName(context: Context, slotId: String, name: String) {
+        val clean = name.replace("|", " ").replace("\n", " ").trim().take(60)
+        if (clean.isEmpty()) return
+        val cur = getAccountInfo(context, slotId)
+        if (cur.detectedName == clean) return
+        saveAccountInfo(
+            context,
+            slotId,
+            cur.copy(detectedName = clean, updatedAt = System.currentTimeMillis()),
+        )
+    }
+
+    /** Status sesi berubah → simpan; tidak berubah → tidak ditulis. */
+    fun setSessionStatus(
+        context: Context,
+        slotId: String,
+        vmState: String,
+        vmName: String,
+        expired: Boolean,
+    ) {
+        val cur = getAccountInfo(context, slotId)
+        val cleanState = vmState.replace("|", " ").replace("\n", " ").trim().take(40)
+        val cleanName = vmName.replace("|", " ").replace("\n", " ").trim().take(40)
+        if (cur.vmState == cleanState && cur.vmName == cleanName &&
+            cur.sessionExpired == expired
+        ) return
+        saveAccountInfo(
+            context,
+            slotId,
+            cur.copy(
+                vmState = cleanState,
+                vmName = cleanName,
+                sessionExpired = expired,
+                updatedAt = System.currentTimeMillis(),
+            ),
+        )
     }
 }

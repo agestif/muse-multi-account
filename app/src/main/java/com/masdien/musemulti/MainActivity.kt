@@ -379,6 +379,60 @@ class MainActivity : AppCompatActivity() {
             topRow.addView(deleteView)
             card.addView(topRow)
 
+            // Subtitle nama terdeteksi + pill status sesi (v0.28):
+            // nama akun dari judul tab "Chat — <nama>" — HANYA
+            // subtitle, nama manual di atas tetap label utama (kalau
+            // sama persis, tidak ditampilkan dua kali). Status sesi
+            // dari /api/session (VM state + kedaluwarsa) sebagai info
+            // TAMBAHAN; badge Online/Perlu login yang sudah ada
+            // tidak diubah. Kalau belum terdeteksi apa-apa, kartu
+            // tampil seperti sebelumnya.
+            val acct = DashboardStore.getAccountInfo(this, slotId)
+            val detected = acct.detectedName
+            if (detected.isNotEmpty() && !detected.equals(name, ignoreCase = true)) {
+                val detectedView = TextView(this).apply {
+                    text = detected
+                    textSize = 12f
+                    setTextColor(ContextCompat.getColor(context, R.color.text_secondary))
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    setPadding(dp(64), dp(2), 0, 0)
+                }
+                card.addView(detectedView)
+            }
+            if (acct.sessionExpired) {
+                val expiredRow = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    setPadding(dp(64), dp(6), 0, 0)
+                }
+                expiredRow.addView(
+                    makePill(
+                        "Sesi kedaluwarsa",
+                        ContextCompat.getColor(this, R.color.badge_offline),
+                    ),
+                )
+                card.addView(expiredRow)
+            } else if (acct.vmState.isNotEmpty()) {
+                val vmRow = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    setPadding(dp(64), dp(6), 0, 0)
+                }
+                val vmText = if (acct.vmName.isNotEmpty() &&
+                    !acct.vmName.equals(acct.vmState, ignoreCase = true)
+                ) {
+                    "${acct.vmState} • ${acct.vmName}"
+                } else {
+                    acct.vmState
+                }
+                vmRow.addView(
+                    makePill(
+                        vmText,
+                        ContextCompat.getColor(this, R.color.text_secondary),
+                    ),
+                )
+                card.addView(vmRow)
+            }
+
             // Baris 2 (v0.23): 3 mini-stat — nilai tebal + label kecil,
             // menggantikan 1 baris teks panjang yang susah dibaca.
             val miniStats = LinearLayout(this).apply {
