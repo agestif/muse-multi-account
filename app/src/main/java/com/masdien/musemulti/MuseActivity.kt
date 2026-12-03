@@ -97,6 +97,22 @@ open class MuseActivity : AppCompatActivity() {
      * onPageFinished (v0.24). */
     private var tokenCheckPending = false
 
+    /** Hitungan retry pemanggil __museRequestTokenCheck (v0.25).
+     * evaluateJavascript jalan async, jadi panggilan langsung
+     * setelah inject TOKEN_JS bisa jadi no-op kalau fungsinya
+     * belum terdefinisi — tokenCheckPending sudah di-false-kan
+     * dan tidak ada yang mencoba lagi (bug v0.24). */
+    private var tokenCheckRetryCount = 0
+    /** True selama satu permintaan "Cek token" masih berjalan —
+     * dipakai watchdog 30 detik (v0.25). Diakses dari thread
+     * bridge juga, jadi volatile. */
+    @Volatile
+    private var tokenCheckActive = false
+    @Volatile
+    private var tokenCheckFound = false
+    private val tokenCheckHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var tokenCheckWatchdog: Runnable? = null
+
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -138,11 +154,14 @@ open class MuseActivity : AppCompatActivity() {
                     // persen sisa + reset dari layar Usage — lihat
                     // TOKEN_JS. Best-effort, diam kalau tidak ketemu.
                     view.evaluateJavascript(TOKEN_JS, null)
-                    // "Cek token" dari dashboard (v0.24): minta
-                    // TOKEN_JS memandu buka Settings → General.
+                    // "Cek token" dari dashboard (v0.24, diperkuat
+                    // v0.25): minta TOKEN_JS memandu buka Settings →
+                    // General. startTokenCheck() menampilkan toast
+                    // langsung + watchdog 30 detik, dan memanggil
+                    // TOKEN_JS dengan retry (v0.25).
                     if (tokenCheckPending) {
                         tokenCheckPending = false
-                        requestTokenCheck()
+                        startTokenCheck()
                     }
                 }
             }
@@ -355,16 +374,63 @@ open class MuseActivity : AppCompatActivity() {
         }
     }
 
+    /** Mulai satu permintaan "Cek token" (v0.25): toast langsung
+     * supaya user tahu aplikasi sedang bekerja (v0.24 diam total
+     * saat guided-click gagal — user melapor "tdk menuju halaman
+     * umum" tanpa tahu apa yang terjadi), lalu panggil TOKEN_JS
+     * dengan retry dan pasang watchdog 30 detik. */
+    private fun startTokenCheck() {
+        if (!::webView.isInitialized) return
+        tokenCheckActive = true
+        tokenCheckFound = false
+        tokenCheckRetryCount = 0
+        Toast.makeText(this, "Membuka Settings…", Toast.LENGTH_SHORT).show()
+        tokenCheckWatchdog?.let { tokenCheckHandler.removeCallbacks(it) }
+        val watchdog = Runnable {
+            if (tokenCheckActive && !tokenCheckFound) {
+                tokenCheckActive = false
+                Toast.makeText(
+                    this,
+                    "Tidak bisa membuka Settings otomatis — buka sendiri Settings → General",
+                    Toast.LENGTH_LONG,
+                ).show()
+            }
+        }
+        tokenCheckWatchdog = watchdog
+        tokenCheckHandler.postDelayed(watchdog, 30_000)
+        requestTokenCheck()
+    }
+
     /** Minta TOKEN_JS memandu buka Settings → General/Umum
-     * ("Cek token", v0.24). Tidak apa-apa kalau dipanggil sebelum
-     * halaman dimuat — pemanggil menyimpan tokenCheckPending dan
-     * onPageFinished yang mengeksekusinya. */
+     * ("Cek token", v0.24, diperkuat v0.25). evaluateJavascript
+     * jalan async — panggilan langsung setelah inject TOKEN_JS
+     * bisa jadi no-op kalau __museRequestTokenCheck belum
+     * terdefinisi (bug v0.24: tokenCheckPending sudah di-false-kan,
+     * tidak ada yang mencoba lagi). Karena itu dicek dulu apakah
+     * fungsinya ada, dan diulang sampai 5x tiap 800 ms. Kalau
+     * tetap tidak ada, TOKEN_JS dipasang ulang lalu dipanggil. */
     private fun requestTokenCheck() {
         if (!::webView.isInitialized) return
         webView.evaluateJavascript(
-            "window.__museRequestTokenCheck && window.__museRequestTokenCheck();",
-            null,
-        )
+            "typeof window.__museRequestTokenCheck === 'function' ? 'ok' : 'missing';",
+        ) { result ->
+            if (result?.contains("ok") == true) {
+                tokenCheckRetryCount = 0
+                webView.evaluateJavascript("window.__museRequestTokenCheck();", null)
+            } else if (tokenCheckRetryCount < 5) {
+                tokenCheckRetryCount++
+                tokenCheckHandler.postDelayed({ requestTokenCheck() }, 800)
+            } else {
+                // TOKEN_JS belum terpasang (mis. halaman dimuat ulang
+                // sebelum inject selesai) — pasang ulang lalu panggil.
+                tokenCheckRetryCount = 0
+                webView.evaluateJavascript(TOKEN_JS, null)
+                webView.evaluateJavascript(
+                    "window.__museRequestTokenCheck && window.__museRequestTokenCheck();",
+                    null,
+                )
+            }
+        }
     }
 
     /** Slot akun sesi ini (dari class activity-nya). */
@@ -380,13 +446,14 @@ open class MuseActivity : AppCompatActivity() {
             webView.reload()
         }
         // "Cek token" dari kartu dashboard saat sesi sudah jalan
-        // (v0.24): JANGAN arahkan ke URL settings/usage lagi —
-        // meter token ada di dialog Settings > General/Umum.
-        // Minta TOKEN_JS memandu klik ke sana (sesi/login tidak
-        // disentuh, cuma membuka dialog Settings).
+        // (v0.24, diperkuat v0.25): JANGAN arahkan ke URL
+        // settings/usage lagi — meter token ada di dialog Settings
+        // > General/Umum. Sesi sudah dimuat, jadi langsung mulai
+        // permintaan (toast + watchdog + retry di startTokenCheck);
+        // tokenCheckPending tidak dipakai di jalur ini supaya
+        // onPageFinished berikutnya tidak memicu pengecekan basi.
         if (intent.getBooleanExtra(EXTRA_USAGE, false)) {
-            tokenCheckPending = true
-            requestTokenCheck()
+            startTokenCheck()
         }
     }
 
@@ -678,6 +745,14 @@ open class MuseActivity : AppCompatActivity() {
                     checkedAt = System.currentTimeMillis(),
                 ),
             )
+            // "Cek token" berhasil (v0.25): matikan watchdog 30 detik
+            // supaya toast "tidak bisa membuka Settings" tidak muncul
+            // padahal angkanya sudah terbaca.
+            if (tokenCheckActive) {
+                tokenCheckFound = true
+                tokenCheckActive = false
+                tokenCheckWatchdog?.let { tokenCheckHandler.removeCallbacks(it) }
+            }
             if (!isUsagePage || pct < 0 || !changed) return
             val name = AccountStore.load(this@MuseActivity)
                 .firstOrNull { (id, _) ->
@@ -836,6 +911,15 @@ open class MuseActivity : AppCompatActivity() {
          * MutationObserver (throttle 2 detik). Dedupe: bridge hanya
          * dipanggil kalau nilai berubah. Kalau tidak ada yang cocok,
          * script diam — dashboard menampilkan "belum terbaca".
+         *
+         * v0.25 (bug "tdk menju halaman umum", user 3 Des + screenshot
+         * Settings asli): findClickable v0.24 HANYA membaca innerText
+         * persis — tombol Settings di chat kemungkinan tombol ikon
+         * gerigi tanpa teks, jadi tidak pernah ketemu. Sekarang
+         * findButton memeriksa innerText + aria-label + title +
+         * data-testid + id + class, dengan 3 tingkat kecocokan dan
+         * jalur darurat lewat menu profil/avatar. Race pemicu juga
+         * diperbaiki di Kotlin (retry sampai fungsi ada).
          */
         private const val TOKEN_JS = """
             (function() {
@@ -845,6 +929,7 @@ open class MuseActivity : AppCompatActivity() {
               var checkRequested = false;
               var autoOpenStep = 0;
               var autoOpenTries = 0;
+              var menuTried = false;
               var MAX_AUTO_OPEN_TRIES = 14;
               function clean(s, max) {
                 return String(s || '').replace(/\s+/g, ' ').trim().slice(0, max || 120);
@@ -931,15 +1016,58 @@ open class MuseActivity : AppCompatActivity() {
                   return false;
                 }
               }
-              function findClickable(labelRe) {
+              /** Cari tombol interaktif dari beberapa sinyal (v0.25).
+               * BUG v0.24: findClickable HANYA membaca innerText yang
+               * persis "Settings"/"General". Tombol pembuka Settings di
+               * halaman chat muse.ai kemungkinan besar tombol IKON
+               * GERIGI tanpa teks (cuma aria-label/title) — tidak
+               * pernah ketemu, panduan macet di langkah 0 dan menyerah
+               * diam-diam (user: "tdk menju halaman umum"). Sekarang
+               * yang dicek: innerText + aria-label + title +
+               * data-testid + id + class. Elemen tersembunyi (ukuran
+               * 0x0) dilewati. */
+              function elSignals(el) {
                 try {
-                  var els = document.querySelectorAll('button, [role="button"], a, [role="menuitem"]');
-                  for (var i = 0; i < els.length; i++) {
-                    var txt = (els[i].innerText || '').trim();
-                    if (txt.length > 0 && txt.length < 40 && labelRe.test(txt)) return els[i];
+                  var parts = [
+                    el.innerText || '',
+                    el.getAttribute('aria-label') || '',
+                    el.getAttribute('title') || '',
+                    el.getAttribute('data-testid') || '',
+                    el.id || '',
+                    (typeof el.className === 'string' ? el.className : '')
+                  ];
+                  return parts.join(' ').toLowerCase();
+                } catch (e) { return ''; }
+              }
+              function findButton(matchers) {
+                try {
+                  var els = document.querySelectorAll(
+                    'button, [role="button"], a, [role="menuitem"], [role="tab"], [role="option"]');
+                  for (var m = 0; m < matchers.length; m++) {
+                    for (var i = 0; i < els.length; i++) {
+                      var sig = elSignals(els[i]);
+                      if (!sig) continue;
+                      if (!matchers[m].test(sig)) continue;
+                      try {
+                        var r = els[i].getBoundingClientRect();
+                        if (r.width === 0 && r.height === 0) continue;
+                      } catch (e) {}
+                      return els[i];
+                    }
                   }
                 } catch (e) {}
                 return null;
+              }
+              /** Tombol menu profil/avatar — jalur darurat kalau tombol
+               * Settings tidak ketemu langsung (Settings bisa ada di
+               * dalam menu itu). */
+              function findProfileButton() {
+                return findButton([
+                  /(^|[\s"'])profile([\s"']|$)/,
+                  /(^|[\s"'])account([\s"']|$)/,
+                  /(^|[\s"'])akun([\s"']|$)/,
+                  /(^|[\s"'])menu([\s"']|$)/
+                ]);
               }
               function tryAutoOpen() {
                 if (!checkRequested) return;
@@ -949,13 +1077,31 @@ open class MuseActivity : AppCompatActivity() {
                 }
                 autoOpenTries++;
                 if (autoOpenStep === 0) {
-                  var settingsBtn = findClickable(/^(settings|pengaturan)$/i);
+                  // 1) label persis, 2) mengandung kata settings,
+                  // 3) tombol ikon gerigi (class/aria mengandung
+                  // "setting"/"gear").
+                  var settingsBtn = findButton([
+                    /(^|[\s"'])(settings|pengaturan)([\s"']|$)/,
+                    /(settings|pengaturan)/,
+                    /(setting|gear)/
+                  ]);
                   if (settingsBtn) {
                     settingsBtn.click();
                     autoOpenStep = 1;
+                    return;
+                  }
+                  // Setelah 4x gagal, coba buka menu profil/avatar —
+                  // Settings mungkin tersembunyi di dalam menu itu.
+                  if (autoOpenTries >= 4 && !menuTried) {
+                    menuTried = true;
+                    var menuBtn = findProfileButton();
+                    if (menuBtn) menuBtn.click();
                   }
                 } else if (autoOpenStep === 1) {
-                  var generalTab = findClickable(/^(general|umum)$/i);
+                  var generalTab = findButton([
+                    /(^|[\s"'])(general|umum)([\s"']|$)/,
+                    /(general|umum)/
+                  ]);
                   if (generalTab) {
                     generalTab.click();
                     autoOpenStep = 2;
@@ -974,6 +1120,7 @@ open class MuseActivity : AppCompatActivity() {
                 checkRequested = true;
                 autoOpenStep = 0;
                 autoOpenTries = 0;
+                menuTried = false;
                 tick();
               };
               setInterval(tick, 5000);

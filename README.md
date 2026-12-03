@@ -14,9 +14,9 @@ Ambil APK terbaru di halaman Releases:
 
 **[Halaman Releases](https://github.com/sansandyy162-stack/muse-multi-account/releases)**
 
-Versi terbaru saat ini **v0.24**, link langsung:
+Versi terbaru saat ini **v0.25**, link langsung:
 
-**[Download v0.24](https://github.com/sansandyy162-stack/muse-multi-account/releases/download/v0.24/MuseMultiAccount-v0.24.apk)**
+**[Download v0.25](https://github.com/sansandyy162-stack/muse-multi-account/releases/download/v0.25/MuseMultiAccount-v0.25.apk)**
 
 Cara pasang:
 
@@ -61,7 +61,7 @@ Syarat: Android 9 ke atas. Ukuran APK sekitar 6 MB.
   login bersifat terakhir diketahui — tidak ada pengecekan
   background. Tahan lama kartu untuk ubah nama, ubah warna, atau
   hapus akun.
-- **Sisa token per akun (v0.23, diperbaiki v0.24).** Tiap kartu menampilkan bar sisa
+- **Sisa token per akun (v0.23, diperbaiki v0.24, v0.25).** Tiap kartu menampilkan bar sisa
   token mingguan Muse: persen sisa + bar warna (hijau di atas 50%,
   kuning 20–50%, merah di bawah 20%) + teks reset dan saldo token
   tambahan kalau terbaca. Ketuk **"Cek token"** di kartu untuk
@@ -119,7 +119,16 @@ Catatan: meter token BUKAN di URL tersendiri — dia panel di dalam
 dialog Settings > General/Umum. v0.23 sempat membuka URL
 `muse.ai/settings/usage` langsung dan itu kemungkinan besar salah
 alamat; sejak v0.24 aplikasi memakai guided-click (klik Settings
-lalu tab General) seperti versi Windows.
+lalu tab General) seperti versi Windows. **v0.25 memperbaiki
+guided-click itu**: v0.24 hanya mengenali tombol Settings dari
+teksnya saja, padahal tombol Settings di halaman chat kemungkinan
+tombol ikon gerigi tanpa teks — jadi panduan macet dan tidak terjadi
+apa-apa ("tdk menju halaman umum"). Sekarang aplikasi mengenali
+tombol dari teks, aria-label, title, dan ikonnya, dengan jalur
+darurat lewat menu profil/avatar; ketuk "Cek token" langsung
+menampilkan toast "Membuka Settings…", dan kalau setelah 30 detik
+panel Usage belum terbaca muncul toast agar dibuka sendiri
+(Settings → General).
 
 Kalau kartunya masih "belum terbaca", berarti meternya tidak
 ketemu di panel Usage — biasanya karena Muse mengubah tampilan
@@ -244,6 +253,14 @@ Itulah kenapa satu akun bisa tetap login walau akun lain dibuka.
   memindai panel Usage saat muncul (cara yang sama dengan
   Windows v1.1.0); ekstraksi difokuskan ke blok Usage + dukung
   urutan "Terpakai 74%" dan paket unlimited.
+- **v0.25** — Perbaiki bug "Cek token tidak menuju halaman Umum":
+  pencari tombol v0.24 hanya membaca teks persis, padahal tombol
+  Settings di chat kemungkinan tombol ikon gerigi tanpa teks.
+  Sekarang tombol dikenali dari teks, aria-label, title, dan
+  ikonnya, plus jalur darurat lewat menu profil/avatar; pemicu
+  pengecekan diperbaiki dari race (retry sampai fungsi TOKEN_JS
+  ada); ada toast "Membuka Settings…" dan peringatan 30 detik
+  kalau panel Usage belum terbaca.
 
 ## Buat yang mau ngoprek
 

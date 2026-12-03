@@ -569,9 +569,10 @@ class MainActivity : AppCompatActivity() {
             actionsRow.addView(muteButton)
             card.addView(actionsRow)
 
-            // Baris 4 (v0.23): "Cek token" — buka sesi akun ini langsung
-            // ke layar Usage muse.ai untuk membaca meter token. User
-            // TIDAK dipindahkan dari chat kecuali menekan tombol ini.
+            // Baris 4 (v0.23, diperbaiki v0.24, v0.25): "Cek token" —
+            // buka sesi akun ini lalu pandu klik Settings → General/
+            // Umum untuk membaca meter token. User TIDAK dipindahkan
+            // dari chat kecuali menekan tombol ini.
             val tokenButton = Button(this).apply {
                 text = "Cek token"
                 isAllCaps = false
