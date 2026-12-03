@@ -440,11 +440,6 @@ open class MuseActivity : AppCompatActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        // "Muat ulang" dari kartu dashboard: activity sudah jalan
-        // (REORDER_TO_FRONT), jadi muat ulang WebView-nya di sini.
-        if (intent.getBooleanExtra(EXTRA_RELOAD, false) && ::webView.isInitialized) {
-            webView.reload()
-        }
         // "Cek token" dari kartu dashboard saat sesi sudah jalan
         // (v0.24, diperkuat v0.25): JANGAN arahkan ke URL
         // settings/usage lagi — meter token ada di dialog Settings
@@ -874,8 +869,6 @@ open class MuseActivity : AppCompatActivity() {
         private const val MENU_ADD = 1002
         private const val REQUEST_WRITE_STORAGE = 2001
         private const val FILE_CHOOSER_REQUEST = 2002
-        /** Intent extra dari dashboard: muat ulang WebView akun ini. */
-        const val EXTRA_RELOAD = "extra_reload"
         /** Intent extra dari dashboard: minta sesi akun ini membuka
          * panel Usage ("Cek token") — v0.24: via guided-click
          * Settings → General/Umum, bukan navigasi URL. */
@@ -920,6 +913,15 @@ open class MuseActivity : AppCompatActivity() {
          * data-testid + id + class, dengan 3 tingkat kecocokan dan
          * jalur darurat lewat menu profil/avatar. Race pemicu juga
          * diperbaiki di Kotlin (retry sampai fungsi ada).
+         *
+         * v0.26 (user 3 Des: "hapus juga button muat ulang" + screenshot
+         * layar chat): halaman chat punya hamburger ☰ di pojok kiri
+         * atas dan ≡ di bottom-nav — Settings kemungkinan ada di balik
+         * salah satu drawer/menu itu. Urutan pencarian langkah-0 kini:
+         * (a) tombol Settings langsung, (b) tombol hamburger →
+         * cari Settings di drawer (satu klik per tombol, tombol yang
+         * sudah diklik ditandai supaya tidak toggle-tutup), (c)
+         * profil/avatar. Watchdog 30 detik + toast v0.25 tidak diubah.
          */
         private const val TOKEN_JS = """
             (function() {
@@ -1060,14 +1062,50 @@ open class MuseActivity : AppCompatActivity() {
               }
               /** Tombol menu profil/avatar — jalur darurat kalau tombol
                * Settings tidak ketemu langsung (Settings bisa ada di
-               * dalam menu itu). */
+               * dalam menu itu). Matcher generik "menu" sengaja TIDAK
+               * ada di sini (v0.26): tombol menu/hamburger sudah
+               * ditangani langkah tersendiri di bawah, dan mengkliknya
+               * dua kali bisa menutup drawer yang baru dibuka. */
               function findProfileButton() {
                 return findButton([
                   /(^|[\s"'])profile([\s"']|$)/,
                   /(^|[\s"'])account([\s"']|$)/,
-                  /(^|[\s"'])akun([\s"']|$)/,
-                  /(^|[\s"'])menu([\s"']|$)/
+                  /(^|[\s"'])akun([\s"']|$)/
                 ]);
+              }
+              /** Tombol menu hamburger (v0.26) — bukti screenshot user
+               * 3 Des: halaman chat punya hamburger ☰ di pojok kiri
+               * atas (dengan titik biru) dan ≡ di bottom-nav; Settings
+               * kemungkinan ada di balik salah satu drawer/menu itu.
+               * Dicocokkan dari aria-label/title/id/class yang
+               * mengandung menu/navigation/nav/sidebar/drawer/
+               * hamburger. Tombol yang sudah diklik sekali ditandai
+               * dan dilewati supaya tidak diklik berulang (toggle
+               * tutup). */
+              function findHamburgerButton() {
+                try {
+                  var els = document.querySelectorAll(
+                    'button, [role="button"], a, [role="menuitem"]');
+                  var matchers = [
+                    /(^|[\s"'])(menu|navigation|nav|sidebar|drawer|hamburger)([\s"']|$)/,
+                    /(menu|navigation|sidebar|drawer|hamburger)/
+                  ];
+                  for (var m = 0; m < matchers.length; m++) {
+                    for (var i = 0; i < els.length; i++) {
+                      var el = els[i];
+                      try { if (el.dataset && el.dataset.__museMenuTried) continue; } catch (e) {}
+                      var sig = elSignals(el);
+                      if (!sig) continue;
+                      if (!matchers[m].test(sig)) continue;
+                      try {
+                        var r = el.getBoundingClientRect();
+                        if (r.width === 0 && r.height === 0) continue;
+                      } catch (e) {}
+                      return el;
+                    }
+                  }
+                } catch (e) {}
+                return null;
               }
               function tryAutoOpen() {
                 if (!checkRequested) return;
@@ -1077,9 +1115,9 @@ open class MuseActivity : AppCompatActivity() {
                 }
                 autoOpenTries++;
                 if (autoOpenStep === 0) {
-                  // 1) label persis, 2) mengandung kata settings,
-                  // 3) tombol ikon gerigi (class/aria mengandung
-                  // "setting"/"gear").
+                  // (a) Tombol Settings langsung: 1) label persis,
+                  // 2) mengandung kata settings, 3) tombol ikon
+                  // gerigi (class/aria mengandung "setting"/"gear").
                   var settingsBtn = findButton([
                     /(^|[\s"'])(settings|pengaturan)([\s"']|$)/,
                     /(settings|pengaturan)/,
@@ -1090,9 +1128,24 @@ open class MuseActivity : AppCompatActivity() {
                     autoOpenStep = 1;
                     return;
                   }
-                  // Setelah 4x gagal, coba buka menu profil/avatar —
-                  // Settings mungkin tersembunyi di dalam menu itu.
-                  if (autoOpenTries >= 4 && !menuTried) {
+                  // (b, v0.26) Setelah 2x gagal, coba tombol menu
+                  // hamburger — Settings kemungkinan ada di balik
+                  // drawer/sidebar (bukti screenshot user 3 Des: ☰
+                  // pojok kiri atas + ≡ bottom-nav). Satu klik per
+                  // tombol; tick berikutnya mencari Settings lagi di
+                  // dalam drawer yang sudah terbuka.
+                  if (autoOpenTries >= 3) {
+                    var burger = findHamburgerButton();
+                    if (burger) {
+                      try { burger.dataset.__museMenuTried = '1'; } catch (e) {}
+                      burger.click();
+                      return;
+                    }
+                  }
+                  // (c) Setelah 6x gagal, coba buka menu profil/
+                  // avatar (v0.25) — Settings mungkin tersembunyi
+                  // di dalam menu itu.
+                  if (autoOpenTries >= 6 && !menuTried) {
                     menuTried = true;
                     var menuBtn = findProfileButton();
                     if (menuBtn) menuBtn.click();

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Tombol aksi sekunder dashboard (v0.23): Muat ulang, Bisukan,
-     Cek token, Periksa update. Permukaan sama dengan kartu + garis
+<!-- Tombol aksi sekunder dashboard (v0.23; tombol "Muat ulang"
+     dihapus di v0.26): Bisukan, Cek token, Periksa update. Permukaan sama dengan kartu + garis
      tepi tipis, supaya tombolnya kelihatan (sebelumnya memakai
      bg_account_card yang menyatu dengan kartu dan tidak terlihat
      seperti tombol). Radius diseragamkan 12dp untuk semua tombol aksi. -->

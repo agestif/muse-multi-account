@@ -14,9 +14,9 @@ Ambil APK terbaru di halaman Releases:
 
 **[Halaman Releases](https://github.com/sansandyy162-stack/muse-multi-account/releases)**
 
-Versi terbaru saat ini **v0.25**, link langsung:
+Versi terbaru saat ini **v0.26**, link langsung:
 
-**[Download v0.25](https://github.com/sansandyy162-stack/muse-multi-account/releases/download/v0.25/MuseMultiAccount-v0.25.apk)**
+**[Download v0.26](https://github.com/sansandyy162-stack/muse-multi-account/releases/download/v0.26/MuseMultiAccount-v0.26.apk)**
 
 Cara pasang:
 
@@ -56,12 +56,12 @@ Syarat: Android 9 ke atas. Ukuran APK sekitar 6 MB.
   dibaca) dan satu kartu per akun: titik warna + nama + badge status
   (Online / Perlu login / AKTIF), mini-stat (balasan hari ini,
   belum dibaca, terakhir dibuka), bar sisa token, dan aksi cepat
-  (Buka, Muat ulang, Bisukan, Cek token). Kartu diurutkan: akun
+  (Buka, Bisukan, Cek token). Kartu diurutkan: akun
   aktif dulu, lalu yang ada belum dibaca, lalu sisanya. Status
   login bersifat terakhir diketahui — tidak ada pengecekan
   background. Tahan lama kartu untuk ubah nama, ubah warna, atau
   hapus akun.
-- **Sisa token per akun (v0.23, diperbaiki v0.24, v0.25).** Tiap kartu menampilkan bar sisa
+- **Sisa token per akun (v0.23, diperbaiki v0.24, v0.25, v0.26).** Tiap kartu menampilkan bar sisa
   token mingguan Muse: persen sisa + bar warna (hijau di atas 50%,
   kuning 20–50%, merah di bawah 20%) + teks reset dan saldo token
   tambahan kalau terbaca. Ketuk **"Cek token"** di kartu untuk
@@ -128,7 +128,12 @@ tombol dari teks, aria-label, title, dan ikonnya, dengan jalur
 darurat lewat menu profil/avatar; ketuk "Cek token" langsung
 menampilkan toast "Membuka Settings…", dan kalau setelah 30 detik
 panel Usage belum terbaca muncul toast agar dibuka sendiri
-(Settings → General).
+(Settings → General). **v0.26 menambah kandidat hamburger**:
+dari screenshot layar chat user, halaman chat punya tombol menu
+hamburger ☰ di pojok kiri atas dan ≡ di bottom-nav — Settings
+kemungkinan ada di balik salah satu drawer/menu itu. Urutan
+pencarian kini: (a) tombol Settings langsung, (b) tombol
+hamburger → cari Settings di drawer, (c) profil/avatar.
 
 Kalau kartunya masih "belum terbaca", berarti meternya tidak
 ketemu di panel Usage — biasanya karena Muse mengubah tampilan
@@ -261,6 +266,14 @@ Itulah kenapa satu akun bisa tetap login walau akun lain dibuka.
   pengecekan diperbaiki dari race (retry sampai fungsi TOKEN_JS
   ada); ada toast "Membuka Settings…" dan peringatan 30 detik
   kalau panel Usage belum terbaca.
+- **v0.26** — Tombol "Muat ulang" dihapus dari kartu akun
+  (permintaan user) — aksi cepat kini Buka / Bisukan / Cek token.
+  "Cek token" ditambah kandidat hamburger: dari screenshot layar
+  chat user, halaman chat punya tombol menu ☰ di pojok kiri atas
+  dan ≡ di bottom-nav — Settings kemungkinan ada di balik salah
+  satu drawer/menu itu. Urutan pencarian: (a) tombol Settings
+  langsung, (b) hamburger → cari Settings di drawer (satu klik
+  per tombol), (c) profil/avatar.
 
 ## Buat yang mau ngoprek
 

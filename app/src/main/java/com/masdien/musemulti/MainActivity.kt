@@ -530,23 +530,6 @@ class MainActivity : AppCompatActivity() {
                 ).apply { marginEnd = dp(6) }
                 setOnClickListener { openAccount(slot.activity) }
             }
-            val reloadButton = Button(this).apply {
-                text = "Muat ulang"
-                isAllCaps = false
-                textSize = 13f
-                setTextColor(ContextCompat.getColor(context, R.color.text_primary))
-                background = ContextCompat.getDrawable(context, R.drawable.bg_action_secondary)
-                setPadding(0, dp(8), 0, dp(8))
-                layoutParams = LinearLayout.LayoutParams(
-                    0,
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    1f,
-                ).apply {
-                    marginStart = dp(3)
-                    marginEnd = dp(3)
-                }
-                setOnClickListener { openAccount(slot.activity, reload = true) }
-            }
             val muteButton = Button(this).apply {
                 text = if (stats.muted) "🔕 Dibisukan" else "🔔 Bisukan"
                 isAllCaps = false
@@ -565,7 +548,6 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             actionsRow.addView(openButton)
-            actionsRow.addView(reloadButton)
             actionsRow.addView(muteButton)
             card.addView(actionsRow)
 
@@ -838,12 +820,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun openAccount(
         activity: Class<out MuseActivity>,
-        reload: Boolean = false,
         usage: Boolean = false,
     ) {
         val intent = Intent(this, activity).apply {
             addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
-            if (reload) putExtra(MuseActivity.EXTRA_RELOAD, true)
             if (usage) putExtra(MuseActivity.EXTRA_USAGE, true)
         }
         startActivity(intent)
