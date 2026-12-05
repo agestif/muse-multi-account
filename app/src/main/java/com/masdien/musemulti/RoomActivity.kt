@@ -10,6 +10,7 @@ import android.os.Build
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.text.InputType
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
@@ -27,21 +28,34 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Layar roomchat (Fase 2-5 Ruang Muse).
+ * Layar roomchat (Fase 2-5 Ruang Muse, Langkah 4: jalur daemon).
  *
  * Menampilkan: roster 3 agent (Riset/Bangun/Review) dengan warna +
  * status, riwayat pesan room yang tersimpan di RoomStore, bar status
- * task, indikator mengetik, dan kolom tulis pesan. Ketuk agent di
- * roster untuk membuka sesi WebView agent itu langsung
- * (MuseActivity yang sudah ada).
+ * task, bar status daemon, indikator mengetik, dan kolom tulis pesan.
+ * Ketuk agent di roster untuk membuka sesi WebView agent itu langsung
+ * (MuseActivity yang sudah ada — WebView tinggal untuk login awal).
  *
- * Fase 3-5 (IMPLEMENTATION_SPEC.md 5): pesan Adna di-routing
- * (Router) lalu dikirim ke agent (Dispatcher). Balasan agent masuk
- * lewat RoomBus, loop Builder -> Reviewer berjalan otomatis
- * (LoopCoordinator), dan task selesai hanya sesudah Adna ketik
- * "gas" (approval gate, §3.8). TANPA balasan template: kalau agent
- * belum membalas, room diam — yang tampil hanya indikator
- * "mengetik…" / "menunggu balasan".
+ * Langkah 4 (perubahan dari baseline-26):
+ * - Pesan room DIKIRIM LEWAT DAEMON roomd (DaemonDispatcher +
+ *   RoomdClient), BUKAN lagi lewat DOM WebView (Dispatcher lama ->
+ *   Intent -> MuseActivity -> JS). LoopCoordinator, Router, dan
+ *   RoomStore TIDAK BERUBAH: Dispatcher kini fasad tipis ke
+ *   DaemonDispatcher, jadi loop Builder -> Reviewer dan approval
+ *   gate "gas" jalan seperti dulu.
+ * - Bar status daemon menampilkan keadaan ASLI koneksi (terhubung /
+ *   menghubungkan / token belum ada / token ditolak / tidak
+ *   terhubung). Kalau daemon tidak terhubung, room TIDAK LAGI
+ *   menampilkan "menunggu balasan" tanpa akhir: bar daemon bilang
+ *   terus terang dan menunjuk ke Pengaturan Room.
+ * - Tombol "Tanya semua" DIPINDAH ke baris sendiri di bawah chips
+ *   (lebar penuh, satu baris, tidak terpotong). Di baseline-26
+ *   tombol ini terjepit di baris chips yang kepenuhan dan me-render
+ *   vertikal huruf per huruf.
+ * - Tombol "Pengaturan" di header membuka dialog Pengaturan Room:
+ *   tempel token daemon (sekali, disimpan di HP saja), lihat/ubah
+ *   URL daemon (manual / cache GitHub / fallback), segarkan URL
+ *   dari GitHub, dan "Tes koneksi" (GET /health daemon).
  *
  * Activity ini jalan di proses utama dan TIDAK membuat WebView
  * (proses utama tidak boleh membuat WebView — lihat AndroidManifest).
@@ -54,6 +68,7 @@ class RoomActivity : AppCompatActivity() {
     private lateinit var messagesScroll: ScrollView
     private lateinit var input: EditText
     private lateinit var taskBar: TextView
+    private lateinit var daemonBar: TextView
     private lateinit var typingBar: TextView
 
     /** Role yang dipilih lewat chip (null = tidak ada pilihan). */
@@ -81,7 +96,7 @@ class RoomActivity : AppCompatActivity() {
             setPadding(dp(20), dp(24), dp(20), dp(12))
         }
 
-        // Header: tombol kembali + judul room + tombol hapus riwayat.
+        // Header: tombol kembali + judul room + Pengaturan + hapus riwayat.
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -118,6 +133,16 @@ class RoomActivity : AppCompatActivity() {
         }
         titles.addView(title)
         titles.addView(subtitle)
+        val settingsButton = Button(this).apply {
+            text = "Pengaturan"
+            isAllCaps = false
+            textSize = 12f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(ContextCompat.getColor(context, R.color.text_primary))
+            background = ContextCompat.getDrawable(context, R.drawable.bg_action_secondary)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            setOnClickListener { showRoomSettingsDialog() }
+        }
         val clearButton = Button(this).apply {
             text = "Hapus riwayat"
             isAllCaps = false
@@ -130,6 +155,7 @@ class RoomActivity : AppCompatActivity() {
         }
         header.addView(back)
         header.addView(titles)
+        header.addView(settingsButton)
         header.addView(clearButton)
         root.addView(header)
 
@@ -148,6 +174,28 @@ class RoomActivity : AppCompatActivity() {
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             ).apply { topMargin = dp(12) },
+        )
+
+        // Bar status daemon (Langkah 4): keadaan koneksi ASLI.
+        // Selalu tampil — ini yang mencegah "menunggu balasan"
+        // tanpa akhir saat daemon sebenarnya tidak terhubung.
+        // Ketuk untuk membuka Pengaturan Room.
+        daemonBar = TextView(this).apply {
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(ContextCompat.getColor(context, R.color.text_primary))
+            background = ContextCompat.getDrawable(context, R.drawable.bg_account_card)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+            setOnClickListener { showRoomSettingsDialog() }
+        }
+        root.addView(
+            daemonBar,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(8) },
         )
 
         // Label roster.
@@ -247,23 +295,37 @@ class RoomActivity : AppCompatActivity() {
             chipsRow.addView(chip)
             if (role != null) chipButtons[role] = chip
         }
+        root.addView(chipsRow)
+
         // Tombol "Tanya semua": rantai Riset -> Bangun -> Review.
+        // Langkah 4: DIPINDAH ke baris sendiri di bawah chips, lebar
+        // penuh, SATU BARIS, teks tidak terpotong. Di baseline-26
+        // tombol ini terjepit di baris chips yang kepenuhan sehingga
+        // me-render vertikal huruf per huruf — jangan kembalikan ke
+        // dalam chipsRow.
         val askAllButton = Button(this).apply {
             text = "Tanya semua"
             isAllCaps = false
-            textSize = 13f
+            textSize = 14f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
             background = ContextCompat.getDrawable(context, R.drawable.bg_add_button)
-            setPadding(dp(12), dp(6), dp(12), dp(6))
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
             layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { marginEnd = dp(8) }
+            )
             setOnClickListener { askAll() }
         }
-        chipsRow.addView(askAllButton)
-        root.addView(chipsRow)
+        root.addView(
+            askAllButton,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = dp(8) },
+        )
 
         // Baris input: kolom tulis + tombol kirim.
         val inputRow = LinearLayout(this).apply {
@@ -309,6 +371,13 @@ class RoomActivity : AppCompatActivity() {
         } else {
             registerReceiver(roomBusReceiver, filter)
         }
+        // Langkah 4: siapkan koneksi daemon (token + URL dari
+        // Pengaturan Room / cache GitHub). Kalau belum ada cache
+        // endpoint sama sekali, ambil dari GitHub diam-diam.
+        DaemonDispatcher.init(this)
+        if (!RoomdSettings.hasCachedEndpoint(this)) {
+            RoomdSettings.fetchEndpoint(this) { updateDaemonBar() }
+        }
         // Kejar ketertinggalan (balasan/kegagalan/timeout + antrean).
         LoopCoordinator.resume(this)
         refresh()
@@ -328,6 +397,7 @@ class RoomActivity : AppCompatActivity() {
     /** Gambar ulang roster + riwayat dari RoomStore, lalu gulir ke bawah. */
     private fun refresh() {
         updateTaskBar()
+        updateDaemonBar()
         updateTypingBar()
         rosterRow.removeAllViews()
         RoomStore.getAgents(this).forEachIndexed { index, agent ->
@@ -549,7 +619,7 @@ class RoomActivity : AppCompatActivity() {
         }
     }
 
-    /** Kirim pesan: simpan, lalu routing + dispatch (Fase 3-4). */
+    /** Kirim pesan: simpan, lalu routing + dispatch (Fase 3-4, Langkah 4: daemon). */
     private fun sendMessage() {
         val text = input.text.toString().trim()
         if (text.isEmpty()) return
@@ -571,6 +641,9 @@ class RoomActivity : AppCompatActivity() {
      *    belum menunggu persetujuan jadi instruksi lanjutan task itu.
      * 3. Tanpa task aktif: Router — @mention / chip / kata kunci,
      *    atau dialog AskAdna kalau tidak bisa diputuskan.
+     *
+     * Langkah 4: pengiriman lewat DaemonDispatcher (daemon roomd),
+     * bukan Dispatcher DOM.
      */
     private fun routeAndDispatch(text: String, selected: AgentRole?) {
         if (LoopCoordinator.handleUserMessage(this, text)) return
@@ -582,10 +655,10 @@ class RoomActivity : AppCompatActivity() {
             // Instruksi lanjutan untuk task yang sedang jalan.
             val bangunSlot = Router.roleToSlot(this, AgentRole.BANGUN)
             if (bangunSlot != null) {
-                val formatted = Dispatcher.formatForAgent(this, bangunSlot, text)
-                Dispatcher.enqueue(
+                val formatted = DaemonDispatcher.formatForAgent(this, bangunSlot, text)
+                DaemonDispatcher.enqueue(
                     this, bangunSlot, formatted,
-                    Dispatcher.KIND_TASK, current.id,
+                    DaemonDispatcher.KIND_TASK, current.id,
                 )
                 return
             }
@@ -599,15 +672,15 @@ class RoomActivity : AppCompatActivity() {
     /** Kirim satu pesan ke satu slot (buat task baru kalau ke Bangun). */
     private fun dispatchToSlot(text: String, slot: String) {
         val role = AccountStore.getRole(this, slot)
-        val formatted = Dispatcher.formatForAgent(this, slot, text)
+        val formatted = DaemonDispatcher.formatForAgent(this, slot, text)
         if (role != AgentRole.BANGUN) {
-            Dispatcher.enqueue(this, slot, formatted, Dispatcher.KIND_SINGLE, null)
+            DaemonDispatcher.enqueue(this, slot, formatted, DaemonDispatcher.KIND_SINGLE, null)
             return
         }
         val current = RoomStore.getCurrentTask(this)
         if (current?.awaitingApproval == true) {
             // Task lama menunggu "gas" — pesan baru bukan bagian task itu.
-            Dispatcher.enqueue(this, slot, formatted, Dispatcher.KIND_SINGLE, null)
+            DaemonDispatcher.enqueue(this, slot, formatted, DaemonDispatcher.KIND_SINGLE, null)
             return
         }
         val task = current
@@ -615,11 +688,11 @@ class RoomActivity : AppCompatActivity() {
         if (current == null) {
             RoomStore.addSystemMessage(
                 this,
-                "Task dibuat: ${task.title} — Bangun mengerjakan, " +
+                "Task dibuat: ${task.title}. Bangun mengerjakan, " +
                     "Reviewer memeriksa, Adna menyetujui.",
             )
         }
-        Dispatcher.enqueue(this, slot, formatted, Dispatcher.KIND_TASK, task.id)
+        DaemonDispatcher.enqueue(this, slot, formatted, DaemonDispatcher.KIND_TASK, task.id)
     }
 
     /** Tombol "Tanya semua": rantai Riset -> Bangun -> Review. */
@@ -637,7 +710,7 @@ class RoomActivity : AppCompatActivity() {
         if (RoomStore.getCurrentTask(this) != null) {
             Toast.makeText(
                 this,
-                "Masih ada task yang jalan — selesaikan dulu",
+                "Masih ada task yang jalan, selesaikan dulu",
                 Toast.LENGTH_LONG,
             ).show()
             return
@@ -656,7 +729,7 @@ class RoomActivity : AppCompatActivity() {
         if (options.isEmpty()) {
             RoomStore.addSystemMessage(
                 this,
-                "Tidak ada agent yang bisa menerima pesan ini — " +
+                "Tidak ada agent yang bisa menerima pesan ini, " +
                     "pastikan slot Riset/Bangun sudah ada akunnya.",
             )
             refresh()
@@ -686,15 +759,39 @@ class RoomActivity : AppCompatActivity() {
             task.awaitingApproval ->
                 "menunggu persetujuan Adna (ketik gas / revisi: …)"
             task.pausedReason != null ->
-                "dijeda (${task.pausedReason}) — ketik 'lanjut'"
+                "dijeda (${task.pausedReason}), ketik 'lanjut'"
             else -> "${task.status} · $assignee · putaran ${task.round}"
         }
         taskBar.text = "Task: ${task.title}\n$statusText"
         taskBar.visibility = View.VISIBLE
     }
 
-    /** Indikator mengetik: agent mana yang sedang membalas. */
+    /**
+     * Bar status daemon (Langkah 4): keadaan koneksi ASLI dari
+     * DaemonDispatcher. Hijau kalau terhubung, kuning kalau tidak.
+     * Ketuk bar untuk membuka Pengaturan Room.
+     */
+    private fun updateDaemonBar() {
+        daemonBar.text = DaemonDispatcher.connectionStatusText(this)
+        val okColor = ContextCompat.getColor(this, R.color.badge_online)
+        val warnColor = ContextCompat.getColor(this, R.color.token_warn)
+        daemonBar.setTextColor(if (DaemonDispatcher.isReady) okColor else warnColor)
+        daemonBar.visibility = View.VISIBLE
+    }
+
+    /**
+     * Indikator mengetik: agent mana yang sedang membalas.
+     * Langkah 4: kalau daemon TIDAK terhubung, indikator
+     * "menunggu balasan" DISEMBUNYIKAN — yang tampil hanya bar
+     * daemon ("daemon tidak terhubung — cek token/URL di
+     * Pengaturan"). Jangan lagi "menunggu balasan" tanpa akhir
+     * padahal tidak ada yang sedang dikirim.
+     */
     private fun updateTypingBar() {
+        if (!DaemonDispatcher.isReady) {
+            typingBar.visibility = View.GONE
+            return
+        }
         val typing = RoomStore.getAgents(this)
             .filter { it.status == RoomStore.RoomAgentStatus.MENGETIK }
             .map { it.role.displayName }
@@ -747,7 +844,7 @@ class RoomActivity : AppCompatActivity() {
         if (!agent.hasAccount) {
             Toast.makeText(
                 this,
-                "Slot ${agent.role.displayName} belum ada akun — tambah dulu di dashboard",
+                "Slot ${agent.role.displayName} belum ada akun, tambah dulu di dashboard",
                 Toast.LENGTH_LONG,
             ).show()
             return
@@ -770,5 +867,211 @@ class RoomActivity : AppCompatActivity() {
             }
             .setNegativeButton("Batal", null)
             .show()
+    }
+
+    // ---- Pengaturan Room (Langkah 4) ----
+
+    /**
+     * Dialog Pengaturan Room: token daemon + URL daemon.
+     * - Token: ditempel sekali, disimpan di SharedPreferences privat
+     *   HP saja. NILAI token tidak pernah ditampilkan (hanya
+     *   "tersimpan" / "belum ada"); kolom kosong berarti "biarkan
+     *   token lama", bukan hapus.
+     * - URL: manual (menang), cache GitHub, atau fallback. Tombol
+     *   "Segarkan URL" mengambil roomd-endpoint.json terbaru dari
+     *   GitHub; tombol "Tes koneksi" mengirim GET /health ke daemon
+     *   dan melaporkan hasilnya di dialog ini.
+     */
+    private fun showRoomSettingsDialog() {
+        val form = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(8))
+        }
+        val tokenState = TextView(this).apply {
+            text = if (RoomdSettings.hasToken(this@RoomActivity)) {
+                "Token daemon: tersimpan di HP ini"
+            } else {
+                "Token daemon: belum ada, tempel sekali di bawah"
+            }
+            textSize = 13f
+            setTextColor(ContextCompat.getColor(context, R.color.text_secondary))
+            setPadding(0, 0, 0, dp(8))
+        }
+        form.addView(tokenState)
+        val tokenField = EditText(this).apply {
+            hint = "Tempel token daemon"
+            inputType = InputType.TYPE_CLASS_TEXT or
+                InputType.TYPE_TEXT_VARIATION_PASSWORD
+            textSize = 14f
+            setTextColor(ContextCompat.getColor(context, R.color.text_primary))
+            setHintTextColor(ContextCompat.getColor(context, R.color.text_secondary))
+            background = ContextCompat.getDrawable(context, R.drawable.bg_account_card)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        form.addView(tokenField)
+        val urlState = TextView(this).apply {
+            text = "URL daemon: ${RoomdSettings.getWsUrlSource(this@RoomActivity)}"
+            textSize = 13f
+            setTextColor(ContextCompat.getColor(context, R.color.text_secondary))
+            setPadding(0, dp(12), 0, dp(8))
+        }
+        form.addView(urlState)
+        val wsField = EditText(this).apply {
+            hint = "URL WS daemon (wss://…)"
+            setText(RoomdSettings.getWsUrl(this@RoomActivity))
+            inputType = InputType.TYPE_CLASS_TEXT or
+                InputType.TYPE_TEXT_VARIATION_URI
+            textSize = 13f
+            setTextColor(ContextCompat.getColor(context, R.color.text_primary))
+            setHintTextColor(ContextCompat.getColor(context, R.color.text_secondary))
+            background = ContextCompat.getDrawable(context, R.drawable.bg_account_card)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        form.addView(wsField)
+        val httpField = EditText(this).apply {
+            hint = "URL HTTP daemon (https://…)"
+            setText(RoomdSettings.getHttpUrl(this@RoomActivity))
+            inputType = InputType.TYPE_CLASS_TEXT or
+                InputType.TYPE_TEXT_VARIATION_URI
+            textSize = 13f
+            setTextColor(ContextCompat.getColor(context, R.color.text_primary))
+            setHintTextColor(ContextCompat.getColor(context, R.color.text_secondary))
+            background = ContextCompat.getDrawable(context, R.drawable.bg_account_card)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        form.addView(
+            httpField,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(8) },
+        )
+        val resultText = TextView(this).apply {
+            textSize = 13f
+            setTextColor(ContextCompat.getColor(context, R.color.text_secondary))
+            setPadding(0, dp(12), 0, 0)
+        }
+        form.addView(resultText)
+        val refreshUrlButton = Button(this).apply {
+            text = "Segarkan URL dari GitHub"
+            isAllCaps = false
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(ContextCompat.getColor(context, R.color.text_primary))
+            background = ContextCompat.getDrawable(context, R.drawable.bg_action_secondary)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            setOnClickListener {
+                resultText.text = "Mengambil URL dari GitHub…"
+                RoomdSettings.fetchEndpoint(this@RoomActivity) { result ->
+                    when (result) {
+                        is RoomdSettings.FetchResult.Ok -> {
+                            wsField.setText(result.wsUrl)
+                            httpField.setText(result.httpUrl)
+                            urlState.text =
+                                "URL daemon: ${RoomdSettings.getWsUrlSource(this@RoomActivity)}"
+                            resultText.text = "URL diperbarui dari GitHub. " +
+                                "Ketuk Simpan untuk memakai URL ini."
+                        }
+                        is RoomdSettings.FetchResult.Failed ->
+                            resultText.text = "Gagal ambil URL: ${result.reason}, " +
+                                "pakai cache / URL yang ada."
+                    }
+                }
+            }
+        }
+        form.addView(
+            refreshUrlButton,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(12) },
+        )
+        val testButton = Button(this).apply {
+            text = "Tes koneksi (/health)"
+            isAllCaps = false
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(ContextCompat.getColor(context, R.color.text_primary))
+            background = ContextCompat.getDrawable(context, R.drawable.bg_action_secondary)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            setOnClickListener {
+                resultText.text = "Menghubungi daemon…"
+                RoomdSettings.checkHealth(this@RoomActivity) { result ->
+                    resultText.text = when (result) {
+                        is RoomdSettings.HealthResult.Ok -> {
+                            val info = result.info
+                            "Daemon hidup: status ${info.status}, " +
+                                "versi ${info.version}, akun ${info.account}, " +
+                                "gateway ${info.gateway}, kirim ${info.send}."
+                        }
+                        is RoomdSettings.HealthResult.Failed ->
+                            "Tes koneksi gagal: ${result.reason}. " +
+                                "Cek URL / internet, lalu coba lagi."
+                    }
+                }
+            }
+        }
+        form.addView(
+            testButton,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(8) },
+        )
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Pengaturan Room")
+            .setView(form)
+            .setPositiveButton("Simpan", null)
+            .setNegativeButton("Batal", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                if (saveRoomSettings(tokenField, wsField, httpField)) {
+                    dialog.dismiss()
+                    DaemonDispatcher.ensureConnected(this)
+                    refresh()
+                    Toast.makeText(this, "Pengaturan Room disimpan", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    /**
+     * Simpan isi dialog Pengaturan Room. @return false kalau validasi
+     * gagal (dialog tetap terbuka + Toast menjelaskan).
+     * Token kosong = biarkan token lama; URL kosong dua-duanya = hapus
+     * override manual (kembali ke cache GitHub).
+     */
+    private fun saveRoomSettings(
+        tokenField: EditText,
+        wsField: EditText,
+        httpField: EditText,
+    ): Boolean {
+        val token = tokenField.text.toString().trim()
+        val wsUrl = wsField.text.toString().trim()
+        val httpUrl = httpField.text.toString().trim()
+        if (token.isNotEmpty()) {
+            RoomdSettings.setToken(this, token)
+        } else if (!RoomdSettings.hasToken(this)) {
+            Toast.makeText(
+                this,
+                "Token masih kosong, tempel token daemon dulu",
+                Toast.LENGTH_LONG,
+            ).show()
+            return false
+        }
+        if (wsUrl.isEmpty() && httpUrl.isEmpty()) {
+            RoomdSettings.clearManualUrls(this)
+            return true
+        }
+        val error = RoomdSettings.validateEndpoint(wsUrl, httpUrl)
+        if (error != null) {
+            Toast.makeText(this, error, Toast.LENGTH_LONG).show()
+            return false
+        }
+        RoomdSettings.setManualUrls(this, wsUrl, httpUrl)
+        return true
     }
 }
