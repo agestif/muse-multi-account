@@ -7,9 +7,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Typeface
 import android.net.Uri
+import android.net.http.SslError
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
@@ -22,14 +24,21 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
+import android.webkit.SslErrorHandler
 import android.webkit.URLUtil
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.PopupMenu
+import android.widget.ProgressBar
+import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
@@ -75,6 +84,11 @@ import kotlin.math.abs
  * slot — status tersimpan di AccountStore. Kalau kolom ketik / tombol
  * kirim tidak ketemu setelah retry, agent ditandai "butuh cek manual"
  * dan muncul toast, bukan gagal diam-diam.
+ *
+ * Loading + error (Fase 2): saat halaman dimuat tampil indikator
+ * "Memuat muse.ai…" (bukan layar putih kosong); kalau gagal (jaringan
+ * / HTTP / SSL / muat >30 detik) tampil pesan error yang jelas +
+ * tombol "Muat ulang". Error SSL tidak pernah dilewati.
  */
 open class MuseActivity : AppCompatActivity() {
 
@@ -132,6 +146,18 @@ open class MuseActivity : AppCompatActivity() {
     private var rolePromptAttempted = false
     private val rolePromptHandler = android.os.Handler(android.os.Looper.getMainLooper())
 
+    /** Fase 2: overlay loading + error (Adna 5 Des: login sempat blank
+     * putih di 4G — WebView fresh mengunduh bundle muse.ai tanpa
+     * indikator apa pun, jadi kelihatan rusak). */
+    private lateinit var loadingView: LinearLayout
+    private lateinit var errorView: LinearLayout
+    private lateinit var errorTitleView: TextView
+    private lateinit var errorDetailView: TextView
+    private var pageLoadFailed = false
+    private val pageStateHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var hideLoadingRunnable: Runnable? = null
+    private var loadWatchdogRunnable: Runnable? = null
+
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -143,8 +169,23 @@ open class MuseActivity : AppCompatActivity() {
             settings.domStorageEnabled = true
             settings.databaseEnabled = true
             webViewClient = object : WebViewClient() {
+                override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                    super.onPageStarted(view, url, favicon)
+                    // Fase 2: halaman mulai dimuat — tampilkan indikator
+                    // loading, sembunyikan error sebelumnya.
+                    pageLoadFailed = false
+                    hideError()
+                    showLoading()
+                }
+
                 override fun onPageFinished(view: WebView, url: String) {
                     super.onPageFinished(view, url)
+                    // Fase 2: halaman selesai dimuat — batalkan watchdog
+                    // muat lama, lalu sembunyikan indikator loading
+                    // (dengan jeda singkat supaya aplikasi web sempat
+                    // menampilkan isinya, bukan layar putih).
+                    cancelLoadWatchdog()
+                    scheduleHideLoading()
                     // Status login terakhir diketahui (dashboard
                     // v0.20): halaman login/auth berarti sesi mati;
                     // halaman muse.ai lain berarti sesi masih hidup.
@@ -193,6 +234,55 @@ open class MuseActivity : AppCompatActivity() {
                         tokenCheckPending = false
                         startTokenCheck()
                     }
+                }
+
+                // Fase 2: penangkap error muat halaman. Hanya frame
+                // utama: error sub-resource (gambar, font) tidak boleh
+                // menutupi seluruh halaman dengan overlay error.
+                override fun onReceivedError(
+                    view: WebView,
+                    request: WebResourceRequest,
+                    error: WebResourceError,
+                ) {
+                    super.onReceivedError(view, request, error)
+                    if (!request.isForMainFrame) return
+                    pageLoadFailed = true
+                    showError(
+                        "Tidak bisa memuat muse.ai",
+                        "Kode ${error.errorCode}: ${error.description}",
+                    )
+                }
+
+                override fun onReceivedHttpError(
+                    view: WebView,
+                    request: WebResourceRequest,
+                    errorResponse: WebResourceResponse,
+                ) {
+                    super.onReceivedHttpError(view, request, errorResponse)
+                    if (!request.isForMainFrame) return
+                    if (errorResponse.statusCode < 400) return
+                    pageLoadFailed = true
+                    showError(
+                        "muse.ai menjawab error ${errorResponse.statusCode}",
+                        "Server mengembalikan HTTP ${errorResponse.statusCode}.",
+                    )
+                }
+
+                override fun onReceivedSslError(
+                    view: WebView,
+                    handler: SslErrorHandler,
+                    error: SslError,
+                ) {
+                    // JANGAN handler.proceed(): sertifikat tidak valid
+                    // tidak boleh dilewati diam-diam. Batalkan lalu
+                    // tampilkan error + tombol muat ulang.
+                    handler.cancel()
+                    pageLoadFailed = true
+                    showError(
+                        "Koneksi ke muse.ai tidak aman",
+                        "Sertifikat keamanan bermasalah " +
+                            "(${sslErrorName(error.primaryError)}).",
+                    )
                 }
             }
             webChromeClient = object : WebChromeClient() {
@@ -280,6 +370,89 @@ open class MuseActivity : AppCompatActivity() {
                     FrameLayout.LayoutParams.MATCH_PARENT,
                 ),
             )
+            // Fase 2: overlay loading + error. Dibuat VISIBLE sejak awal
+            // supaya layar pertama bukan putih kosong saat bundle
+            // muse.ai masih diunduh (4G lambat). Urutan: webView,
+            // loading, error, tombol switch — tombol switch tetap di
+            // atas supaya akun masih bisa diganti saat halaman sedang
+            // dimuat / error.
+            loadingView = LinearLayout(this@MuseActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setBackgroundColor(ContextCompat.getColor(context, R.color.app_background))
+                val spinner = ProgressBar(this@MuseActivity).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
+                }
+                addView(spinner)
+                val label = TextView(this@MuseActivity).apply {
+                    text = "Memuat muse.ai…"
+                    textSize = 16f
+                    setTextColor(ContextCompat.getColor(context, R.color.text_primary))
+                    gravity = Gravity.CENTER
+                    setPadding(0, dp(16), 0, 0)
+                }
+                addView(label)
+            }
+            addView(
+                loadingView,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                ),
+            )
+            errorView = LinearLayout(this@MuseActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setBackgroundColor(ContextCompat.getColor(context, R.color.app_background))
+                setPadding(dp(24), dp(24), dp(24), dp(24))
+                visibility = View.GONE
+                errorTitleView = TextView(this@MuseActivity).apply {
+                    text = "Tidak bisa memuat muse.ai"
+                    textSize = 18f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(ContextCompat.getColor(context, R.color.text_primary))
+                    gravity = Gravity.CENTER
+                }
+                addView(errorTitleView)
+                errorDetailView = TextView(this@MuseActivity).apply {
+                    textSize = 14f
+                    setTextColor(ContextCompat.getColor(context, R.color.text_secondary))
+                    gravity = Gravity.CENTER
+                    setPadding(0, dp(8), 0, 0)
+                }
+                addView(errorDetailView)
+                val hint = TextView(this@MuseActivity).apply {
+                    text = "Periksa koneksi internet, lalu ketuk Muat ulang."
+                    textSize = 14f
+                    setTextColor(ContextCompat.getColor(context, R.color.text_secondary))
+                    gravity = Gravity.CENTER
+                    setPadding(0, dp(16), 0, dp(16))
+                }
+                addView(hint)
+                val reloadButton = Button(this@MuseActivity).apply {
+                    text = "Muat ulang"
+                    isAllCaps = false
+                    textSize = 15f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(Color.WHITE)
+                    background = ContextCompat.getDrawable(context, R.drawable.bg_add_button)
+                    setPadding(dp(24), dp(12), dp(24), dp(12))
+                    setOnClickListener {
+                        pageLoadFailed = false
+                        hideError()
+                        showLoading()
+                        webView.reload()
+                    }
+                }
+                addView(reloadButton)
+            }
+            addView(
+                errorView,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                ),
+            )
             val margin = (16 * resources.displayMetrics.density).toInt()
             val params = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT,
@@ -303,6 +476,79 @@ open class MuseActivity : AppCompatActivity() {
         if (::rootLayout.isInitialized) {
             rootLayout.post { restoreSwitchButtonPosition() }
         }
+    }
+
+    /** Fase 2: tampilkan indikator loading + pasang watchdog muat lama. */
+    private fun showLoading() {
+        if (!::loadingView.isInitialized) return
+        hideLoadingRunnable?.let { pageStateHandler.removeCallbacks(it) }
+        hideLoadingRunnable = null
+        loadingView.visibility = View.VISIBLE
+        // Watchdog muat lama (30 detik): kalau halaman tidak
+        // selesai-selesai (4G lambat / server diam), tampilkan error
+        // yang jelas + tombol muat ulang, jangan biarkan spinner
+        // berputar selamanya.
+        loadWatchdogRunnable?.let { pageStateHandler.removeCallbacks(it) }
+        loadWatchdogRunnable = Runnable {
+            if (::loadingView.isInitialized &&
+                loadingView.visibility == View.VISIBLE
+            ) {
+                pageLoadFailed = true
+                showError(
+                    "Memuat muse.ai terlalu lama",
+                    "Sudah 30 detik halaman belum selesai dimuat " +
+                        "(mungkin sinyal lemah).",
+                )
+            }
+        }
+        pageStateHandler.postDelayed(loadWatchdogRunnable!!, 30_000L)
+    }
+
+    /** Sembunyikan indikator loading 500 ms lagi (jeda supaya aplikasi
+     * web sempat menampilkan isinya setelah network selesai). */
+    private fun scheduleHideLoading() {
+        if (!::loadingView.isInitialized) return
+        hideLoadingRunnable?.let { pageStateHandler.removeCallbacks(it) }
+        val runnable = Runnable { hideLoading() }
+        hideLoadingRunnable = runnable
+        pageStateHandler.postDelayed(runnable, 500L)
+    }
+
+    private fun hideLoading() {
+        if (!::loadingView.isInitialized) return
+        hideLoadingRunnable?.let { pageStateHandler.removeCallbacks(it) }
+        hideLoadingRunnable = null
+        loadingView.visibility = View.GONE
+    }
+
+    private fun cancelLoadWatchdog() {
+        loadWatchdogRunnable?.let { pageStateHandler.removeCallbacks(it) }
+        loadWatchdogRunnable = null
+    }
+
+    private fun hideError() {
+        if (!::errorView.isInitialized) return
+        errorView.visibility = View.GONE
+    }
+
+    private fun showError(title: String, detail: String) {
+        hideLoading()
+        cancelLoadWatchdog()
+        if (!::errorView.isInitialized) return
+        errorTitleView.text = title
+        errorDetailView.text = detail
+        errorView.visibility = View.VISIBLE
+    }
+
+    /** Nama singkat jenis error SSL (untuk pesan error loading). */
+    private fun sslErrorName(primaryError: Int): String = when (primaryError) {
+        SslError.SSL_NOTYETVALID -> "sertifikat belum berlaku"
+        SslError.SSL_EXPIRED -> "sertifikat kedaluwarsa"
+        SslError.SSL_IDMISMATCH -> "nama host tidak cocok"
+        SslError.SSL_UNTRUSTED -> "sertifikat tidak dipercaya"
+        SslError.SSL_DATE_INVALID -> "tanggal sertifikat tidak valid"
+        SslError.SSL_INVALID -> "sertifikat tidak valid"
+        else -> "kesalahan sertifikat"
     }
 
     /**
@@ -609,6 +855,8 @@ open class MuseActivity : AppCompatActivity() {
     override fun onDestroy() {
         // Fase 1 Ruang Muse: batalkan retry rolePrompt yang tertunda.
         rolePromptHandler.removeCallbacksAndMessages(null)
+        // Fase 2: batalkan watchdog muat lama + penunda sembunyi loading.
+        pageStateHandler.removeCallbacksAndMessages(null)
         // Jangan destroy WebView saat switch akun: MainActivity memakai
         // REORDER_TO_FRONT, jadi proses ini tetap hidup di background.
         if (::webView.isInitialized) {
