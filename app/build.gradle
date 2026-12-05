@@ -28,8 +28,8 @@ android {
         // API 28 = batas bawah WebView.setDataDirectorySuffix().
         minSdk = 28
         targetSdk = 35
-        versionCode = 28
-        versionName = "0.28"
+        versionCode = 29
+        versionName = "0.29"
     }
 
     signingConfigs {
@@ -67,4 +67,6 @@ android {
 dependencies {
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("androidx.activity:activity:1.9.0")
+    // Langkah 4: klien WebSocket daemon roomd (RoomdClient.kt).
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
 }
