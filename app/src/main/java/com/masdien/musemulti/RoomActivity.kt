@@ -303,7 +303,7 @@ class RoomActivity : AppCompatActivity() {
     @Suppress("UnspecifiedRegisterReceiverFlag")
     override fun onResume() {
         super.onResume()
-        val filter = IntentFilter(RoomBus.ACTION_ROOM_BUS)
+        val filter = IntentFilter(RoomBus.ACTION)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             registerReceiver(roomBusReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
         } else {
