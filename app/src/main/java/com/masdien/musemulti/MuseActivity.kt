@@ -1311,6 +1311,13 @@ open class MuseActivity : AppCompatActivity() {
          * panel Usage ("Cek token") — v0.24: via guided-click
          * Settings → General/Umum, bukan navigasi URL. */
         const val EXTRA_USAGE = "extra_usage"
+        /**
+         * Intent extra dari Dispatcher (Fase 3): sesi ini dibangunkan
+         * untuk mengirim satu dispatch room. Nilainya hanya sinyal
+         * bangun — dispatch-nya sendiri diambil dari RoomStore
+         * (claimNextDispatch), bukan dari extra ini.
+         */
+        const val EXTRA_DISPATCH_ID = "extra_dispatch_id"
         /** JALUR LAMA (v0.23, SUDAH TIDAK DIPAKAI): layar Usage
          * diduga ada di URL "https://muse.ai/settings/usage".
          * Koreksi user 3 Des: meter token sebenarnya ada di dalam
