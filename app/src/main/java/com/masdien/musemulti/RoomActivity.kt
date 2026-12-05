@@ -1,13 +1,18 @@
 package com.masdien.musemulti
 
 import android.app.AlertDialog
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Color
+import android.os.Build
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.text.TextUtils
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
@@ -22,19 +27,21 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Layar roomchat (Fase 2 Ruang Muse).
+ * Layar roomchat (Fase 2-5 Ruang Muse).
  *
  * Menampilkan: roster 3 agent (Riset/Bangun/Review) dengan warna +
- * status, riwayat pesan room yang tersimpan di RoomStore, dan kolom
- * tulis pesan. Ketuk agent di roster untuk membuka sesi WebView agent
- * itu langsung (MuseActivity yang sudah ada).
+ * status, riwayat pesan room yang tersimpan di RoomStore, bar status
+ * task, indikator mengetik, dan kolom tulis pesan. Ketuk agent di
+ * roster untuk membuka sesi WebView agent itu langsung
+ * (MuseActivity yang sudah ada).
  *
- * BELUM ADA dispatch di Fase 2 (IMPLEMENTATION_SPEC.md 5): pesan yang
- * dikirim Adna di room ini HANYA disimpan dan ditampilkan, belum
- * diteruskan ke agent mana pun. Balasan otomatis agent (dispatch,
- * Router, loop Builder -> Reviewer) itu Fase 3-4. Supaya tidak ada
- * kesan palsu, pesan pertama di room disertai satu catatan sistem
- * yang menjelaskan hal ini (sekali saja, RoomStore).
+ * Fase 3-5 (IMPLEMENTATION_SPEC.md 5): pesan Adna di-routing
+ * (Router) lalu dikirim ke agent (Dispatcher). Balasan agent masuk
+ * lewat RoomBus, loop Builder -> Reviewer berjalan otomatis
+ * (LoopCoordinator), dan task selesai hanya sesudah Adna ketik
+ * "gas" (approval gate, §3.8). TANPA balasan template: kalau agent
+ * belum membalas, room diam — yang tampil hanya indikator
+ * "mengetik…" / "menunggu balasan".
  *
  * Activity ini jalan di proses utama dan TIDAK membuat WebView
  * (proses utama tidak boleh membuat WebView — lihat AndroidManifest).
@@ -46,6 +53,20 @@ class RoomActivity : AppCompatActivity() {
     private lateinit var messagesLayout: LinearLayout
     private lateinit var messagesScroll: ScrollView
     private lateinit var input: EditText
+    private lateinit var taskBar: TextView
+    private lateinit var typingBar: TextView
+
+    /** Role yang dipilih lewat chip (null = tidak ada pilihan). */
+    private var selectedRole: AgentRole? = null
+
+    /** Tombol chip per role (untuk menandai pilihan). */
+    private val chipButtons = mutableMapOf<AgentRole, Button>()
+
+    private val roomBusReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            onRoomBusEvent(intent.getStringExtra(RoomBus.EXTRA_EVENT))
+        }
+    }
 
     /** Lebar maksimum gelembung pesan (85% lebar layar). */
     private var maxBubbleWidth: Int = 0
@@ -112,6 +133,23 @@ class RoomActivity : AppCompatActivity() {
         header.addView(clearButton)
         root.addView(header)
 
+        // Bar status task (disembunyikan kalau tidak ada task aktif).
+        taskBar = TextView(this).apply {
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(ContextCompat.getColor(context, R.color.text_primary))
+            background = ContextCompat.getDrawable(context, R.drawable.bg_account_card)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            visibility = View.GONE
+        }
+        root.addView(
+            taskBar,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(12) },
+        )
+
         // Label roster.
         val rosterLabel = TextView(this).apply {
             text = "AGENT"
@@ -168,10 +206,18 @@ class RoomActivity : AppCompatActivity() {
             ),
         )
 
-        // Chip @mention: menyisipkan "@Riset " dkk ke kolom input.
-        // Di Fase 2 ini HANYA teks (belum mengarahkan pesan — routing
-        // itu Fase 4). Chip tetap berguna sebagai penanda untuk siapa
-        // pesan itu ditujukan saat dibaca di sesi agent.
+        // Indikator mengetik ("Riset mengetik…"), di atas chip.
+        typingBar = TextView(this).apply {
+            textSize = 13f
+            setTypeface(null, Typeface.ITALIC)
+            setTextColor(ContextCompat.getColor(context, R.color.accent))
+            visibility = View.GONE
+        }
+        root.addView(typingBar)
+
+        // Chip @mention: menyisipkan "@Riset " dkk ke kolom input DAN
+        // memilih agent tujuan (Fase 4: Router). Ketuk lagi untuk
+        // membatalkan pilihan.
         val chipsRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(12), 0, dp(8))
@@ -193,11 +239,30 @@ class RoomActivity : AppCompatActivity() {
                 setOnClickListener {
                     val pos = input.selectionStart.coerceAtLeast(0)
                     input.text?.insert(pos, "@$roleName ")
+                    selectedRole = if (selectedRole == role) null else role
+                    updateChips()
                     input.requestFocus()
                 }
             }
             chipsRow.addView(chip)
+            if (role != null) chipButtons[role] = chip
         }
+        // Tombol "Tanya semua": rantai Riset -> Bangun -> Review.
+        val askAllButton = Button(this).apply {
+            text = "Tanya semua"
+            isAllCaps = false
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            background = ContextCompat.getDrawable(context, R.drawable.bg_add_button)
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { marginEnd = dp(8) }
+            setOnClickListener { askAll() }
+        }
+        chipsRow.addView(askAllButton)
         root.addView(chipsRow)
 
         // Baris input: kolom tulis + tombol kirim.
@@ -235,15 +300,35 @@ class RoomActivity : AppCompatActivity() {
         setContentView(root)
     }
 
+    @Suppress("UnspecifiedRegisterReceiverFlag")
     override fun onResume() {
         super.onResume()
+        val filter = IntentFilter(RoomBus.ACTION_ROOM_BUS)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(roomBusReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            registerReceiver(roomBusReceiver, filter)
+        }
+        // Kejar ketertinggalan (balasan/kegagalan/timeout + antrean).
+        LoopCoordinator.resume(this)
         refresh()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        try {
+            unregisterReceiver(roomBusReceiver)
+        } catch (_: IllegalArgumentException) {
+            // Receiver sudah tidak terdaftar (mis. onResume gagal).
+        }
     }
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
     /** Gambar ulang roster + riwayat dari RoomStore, lalu gulir ke bawah. */
     private fun refresh() {
+        updateTaskBar()
+        updateTypingBar()
         rosterRow.removeAllViews()
         RoomStore.getAgents(this).forEachIndexed { index, agent ->
             val cardParams = LinearLayout.LayoutParams(
@@ -464,14 +549,197 @@ class RoomActivity : AppCompatActivity() {
         }
     }
 
-    /** Kirim pesan: simpan sebagai pesan user, lalu gambar ulang. */
+    /** Kirim pesan: simpan, lalu routing + dispatch (Fase 3-4). */
     private fun sendMessage() {
         val text = input.text.toString().trim()
         if (text.isEmpty()) return
         RoomStore.addMessage(this, RoomStore.SENDER_USER, text)
         input.setText("")
+        val role = selectedRole
+        selectedRole = null
+        updateChips()
+        routeAndDispatch(text, role)
         refresh()
         scrollToBottom()
+    }
+
+    /**
+     * Routing satu pesan (Fase 4):
+     * 1. "gas" / "revisi: ..." / "gajadi" / "lanjut" ditelan
+     *    LoopCoordinator (aksi loop/approval).
+     * 2. Pesan build ("buat/bikin/...") selagi ada task aktif yang
+     *    belum menunggu persetujuan jadi instruksi lanjutan task itu.
+     * 3. Tanpa task aktif: Router — @mention / chip / kata kunci,
+     *    atau dialog AskAdna kalau tidak bisa diputuskan.
+     */
+    private fun routeAndDispatch(text: String, selected: AgentRole?) {
+        if (LoopCoordinator.handleUserMessage(this, text)) return
+        val current = RoomStore.getCurrentTask(this)
+        val mention = Router.parseMention(text)
+        val wantsBangun = mention == AgentRole.BANGUN ||
+            selected == AgentRole.BANGUN || Router.isBuildText(text)
+        if (current != null && !current.awaitingApproval && wantsBangun) {
+            // Instruksi lanjutan untuk task yang sedang jalan.
+            val bangunSlot = Router.roleToSlot(this, AgentRole.BANGUN)
+            if (bangunSlot != null) {
+                val formatted = Dispatcher.formatForAgent(this, bangunSlot, text)
+                Dispatcher.enqueue(
+                    this, bangunSlot, formatted,
+                    Dispatcher.KIND_TASK, current.id,
+                )
+                return
+            }
+        }
+        when (val route = Router.route(this, text, selected)) {
+            is Router.Route.ToAgent -> dispatchToSlot(text, route.slotId)
+            is Router.Route.AskAdna -> showAskAdnaDialog(text, route.options)
+        }
+    }
+
+    /** Kirim satu pesan ke satu slot (buat task baru kalau ke Bangun). */
+    private fun dispatchToSlot(text: String, slot: String) {
+        val role = AccountStore.getRole(this, slot)
+        val formatted = Dispatcher.formatForAgent(this, slot, text)
+        if (role != AgentRole.BANGUN) {
+            Dispatcher.enqueue(this, slot, formatted, Dispatcher.KIND_SINGLE, null)
+            return
+        }
+        val current = RoomStore.getCurrentTask(this)
+        if (current?.awaitingApproval == true) {
+            // Task lama menunggu "gas" — pesan baru bukan bagian task itu.
+            Dispatcher.enqueue(this, slot, formatted, Dispatcher.KIND_SINGLE, null)
+            return
+        }
+        val task = current
+            ?: LoopCoordinator.startTask(this, text, slot, RoomStore.CHAIN_NONE)
+        if (current == null) {
+            RoomStore.addSystemMessage(
+                this,
+                "Task dibuat: ${task.title} — Bangun mengerjakan, " +
+                    "Reviewer memeriksa, Adna menyetujui.",
+            )
+        }
+        Dispatcher.enqueue(this, slot, formatted, Dispatcher.KIND_TASK, task.id)
+    }
+
+    /** Tombol "Tanya semua": rantai Riset -> Bangun -> Review. */
+    private fun askAll() {
+        val text = input.text.toString().trim()
+        if (text.isEmpty()) {
+            Toast.makeText(this, "Tulis dulu apa yang mau ditanyakan", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (LoopCoordinator.handleUserMessage(this, text)) {
+            input.setText("")
+            refresh()
+            return
+        }
+        if (RoomStore.getCurrentTask(this) != null) {
+            Toast.makeText(
+                this,
+                "Masih ada task yang jalan — selesaikan dulu",
+                Toast.LENGTH_LONG,
+            ).show()
+            return
+        }
+        RoomStore.addMessage(this, RoomStore.SENDER_USER, text)
+        input.setText("")
+        selectedRole = null
+        updateChips()
+        LoopCoordinator.startChainAll(this, text)
+        refresh()
+        scrollToBottom()
+    }
+
+    /** Dialog "Kirim ke siapa?" (Router tidak bisa memutuskan sendiri). */
+    private fun showAskAdnaDialog(text: String, options: List<Router.RouteOption>) {
+        if (options.isEmpty()) {
+            RoomStore.addSystemMessage(
+                this,
+                "Tidak ada agent yang bisa menerima pesan ini — " +
+                    "pastikan slot Riset/Bangun sudah ada akunnya.",
+            )
+            refresh()
+            return
+        }
+        val labels = options.map { it.label }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Kirim ke siapa?")
+            .setItems(labels) { _, which ->
+                dispatchToSlot(text, options[which].slotId)
+                refresh()
+            }
+            .setNegativeButton("Batal", null)
+            .show()
+    }
+
+    /** Bar status task: judul + status + penanggung jawab. */
+    private fun updateTaskBar() {
+        val task = RoomStore.getCurrentTask(this)
+        if (task == null) {
+            taskBar.visibility = View.GONE
+            return
+        }
+        val assignee = AccountStore.getRole(this, task.assigneeSlotId)
+            ?.displayName ?: "Agent"
+        val statusText = when {
+            task.awaitingApproval ->
+                "menunggu persetujuan Adna (ketik gas / revisi: …)"
+            task.pausedReason != null ->
+                "dijeda (${task.pausedReason}) — ketik 'lanjut'"
+            else -> "${task.status} · $assignee · putaran ${task.round}"
+        }
+        taskBar.text = "Task: ${task.title}\n$statusText"
+        taskBar.visibility = View.VISIBLE
+    }
+
+    /** Indikator mengetik: agent mana yang sedang membalas. */
+    private fun updateTypingBar() {
+        val typing = RoomStore.getAgents(this)
+            .filter { it.status == RoomStore.RoomAgentStatus.MENGETIK }
+            .map { it.role.displayName }
+        val waiting = RoomStore.getAgents(this)
+            .filter { it.status == RoomStore.RoomAgentStatus.MENUNGGU }
+            .map { it.role.displayName }
+        val text = when {
+            typing.isNotEmpty() -> "${typing.joinToString(", ")} mengetik…"
+            waiting.isNotEmpty() -> "Menunggu balasan ${waiting.joinToString(", ")}…"
+            else -> null
+        }
+        if (text == null) {
+            typingBar.visibility = View.GONE
+        } else {
+            typingBar.text = text
+            typingBar.visibility = View.VISIBLE
+        }
+    }
+
+    /** Tandai chip yang dipilih (latar biru, teks putih). */
+    private fun updateChips() {
+        chipButtons.forEach { (role, chip) ->
+            if (role == selectedRole) {
+                chip.setTextColor(Color.WHITE)
+                chip.background =
+                    ContextCompat.getDrawable(this, R.drawable.bg_add_button)
+            } else {
+                chip.setTextColor(role.color)
+                chip.background =
+                    ContextCompat.getDrawable(this, R.drawable.bg_action_secondary)
+            }
+        }
+    }
+
+    /** Event dari RoomBus (balasan / mengetik / gagal / task baru). */
+    private fun onRoomBusEvent(event: String?) {
+        when (event) {
+            RoomBus.EVENT_REPLY, RoomBus.EVENT_DISPATCH_FAILED -> {
+                // Balasan/kegagalan masuk: majukan loop, lalu gambar ulang.
+                LoopCoordinator.resume(this)
+                refresh()
+            }
+            RoomBus.EVENT_TYPING, RoomBus.EVENT_TASK, RoomBus.EVENT_MESSAGE -> refresh()
+            else -> Unit
+        }
     }
 
     /** Buka sesi WebView agent itu (MuseActivity di prosesnya sendiri). */
@@ -494,7 +762,7 @@ class RoomActivity : AppCompatActivity() {
     private fun showClearDialog() {
         AlertDialog.Builder(this)
             .setTitle("Hapus riwayat room?")
-            .setMessage("Semua pesan di room ini dihapus. Agent dan akun tidak berubah.")
+            .setMessage("Semua pesan di room ini dihapus. Task yang sedang jalan dan akun tidak berubah.")
             .setPositiveButton("Hapus") { _, _ ->
                 RoomStore.clearMessages(this)
                 refresh()
