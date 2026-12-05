@@ -1282,7 +1282,7 @@ open class MuseActivity : AppCompatActivity() {
                 }?.id ?: return
             val dispatchId = activeDispatchId ?: return
             RoomStore.setDispatchTyping(this@MuseActivity, dispatchId, true)
-            RoomBus.postTyping(this@MuseActivity, slotId, dispatchId, true)
+            RoomBus.postTyping(this@MuseActivity, slotId, true)
         }
 
         @JavascriptInterface
