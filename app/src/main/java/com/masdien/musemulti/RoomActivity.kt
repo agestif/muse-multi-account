@@ -323,13 +323,13 @@ class RoomActivity : AppCompatActivity() {
         }
         val (statusText, statusColor) = when (agent.status) {
             RoomStore.RoomAgentStatus.ONLINE ->
-                "online" to ContextCompat.getColor(context, R.color.badge_online)
+                "online" to ContextCompat.getColor(this@RoomActivity, R.color.badge_online)
             RoomStore.RoomAgentStatus.PERLU_LOGIN ->
-                "perlu login" to ContextCompat.getColor(context, R.color.badge_offline)
+                "perlu login" to ContextCompat.getColor(this@RoomActivity, R.color.badge_offline)
             RoomStore.RoomAgentStatus.BUTUH_CEK_MANUAL ->
-                "butuh cek manual" to ContextCompat.getColor(context, R.color.token_warn)
+                "butuh cek manual" to ContextCompat.getColor(this@RoomActivity, R.color.token_warn)
             RoomStore.RoomAgentStatus.BELUM_ADA_AKUN ->
-                "belum ada akun" to ContextCompat.getColor(context, R.color.badge_offline)
+                "belum ada akun" to ContextCompat.getColor(this@RoomActivity, R.color.badge_offline)
         }
         val statusView = TextView(this).apply {
             text = statusText
@@ -401,13 +401,13 @@ class RoomActivity : AppCompatActivity() {
                 val role = agent?.role
                 val roleName = role?.displayName ?: "Agent"
                 val roleColor = role?.color
-                    ?: ContextCompat.getColor(context, R.color.text_secondary)
+                    ?: ContextCompat.getColor(this@RoomActivity, R.color.text_secondary)
                 val row = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
                     setPadding(0, dp(4), 0, dp(4))
                 }
                 val initials = roleName.take(2).uppercase(Locale("id"))
-                val avatar = TextView(context).apply {
+                val avatar = TextView(this@RoomActivity).apply {
                     text = initials
                     textSize = 13f
                     setTypeface(null, Typeface.BOLD)
@@ -419,7 +419,7 @@ class RoomActivity : AppCompatActivity() {
                     }
                     layoutParams = LinearLayout.LayoutParams(dp(36), dp(36))
                 }
-                val bubble = LinearLayout(context).apply {
+                val bubble = LinearLayout(this@RoomActivity).apply {
                     orientation = LinearLayout.VERTICAL
                     background = ContextCompat.getDrawable(context, R.drawable.bg_account_card)
                     setPadding(dp(12), dp(10), dp(12), dp(10))
@@ -428,24 +428,24 @@ class RoomActivity : AppCompatActivity() {
                         LinearLayout.LayoutParams.WRAP_CONTENT,
                     ).apply { marginStart = dp(8) }
                 }
-                val headerRow = LinearLayout(context).apply {
+                val headerRow = LinearLayout(this@RoomActivity).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
                 }
-                val nameView = TextView(context).apply {
+                val nameView = TextView(this@RoomActivity).apply {
                     text = roleName
                     textSize = 13f
                     setTypeface(null, Typeface.BOLD)
                     setTextColor(roleColor)
                 }
-                val timeView = TextView(context).apply {
+                val timeView = TextView(this@RoomActivity).apply {
                     text = " • $time"
                     textSize = 12f
                     setTextColor(ContextCompat.getColor(context, R.color.text_secondary))
                 }
                 headerRow.addView(nameView)
                 headerRow.addView(timeView)
-                val body = TextView(context).apply {
+                val body = TextView(this@RoomActivity).apply {
                     text = msg.text
                     textSize = 15f
                     setTextColor(ContextCompat.getColor(context, R.color.text_primary))
