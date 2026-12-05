@@ -31,6 +31,14 @@
             </intent-filter>
         </activity>
 
+        <!-- Roomchat (Fase 2): layar room, proses utama. TIDAK membuat
+             WebView — sesi agent dibuka lewat MuseActivity masing-masing. -->
+        <activity
+            android:name=".RoomActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
         <!-- Satu activity per akun = satu proses + satu data directory.
              Jangan pakai activity-alias ke satu class yang sama:
              REORDER_TO_FRONT mencocokkan "real activity", jadi alias
