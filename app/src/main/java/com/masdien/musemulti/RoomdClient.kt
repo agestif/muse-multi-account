@@ -455,13 +455,13 @@ object RoomdClient {
         notifyListeners { it.onAuthFailed(reason) }
     }
 
-    private inner class SocketListener(private val authToken: String) : WebSocketListener() {
+    private class SocketListener(private val authToken: String) : WebSocketListener() {
 
         override fun onOpen(webSocket: WebSocket, response: Response) {
             // Server menyapa dulu dengan auth_required; auth dikirim
             // saat pesan itu diterima (lihat onMessage). Kalau server
             // lama langsung kirim hello, onMessage menanganinya juga.
-            state = State.CONNECTING
+            RoomdClient.state = State.CONNECTING
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
@@ -478,31 +478,31 @@ object RoomdClient {
         }
 
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-            if (intentionalClose) return
-            if (socket === webSocket) socket = null
-            state = State.CLOSED
-            failAllPendingSessions("koneksi putus")
-            notifyListeners { it.onDisconnected("koneksi ditutup daemon", true) }
-            scheduleReconnect()
+            if (RoomdClient.intentionalClose) return
+            if (RoomdClient.socket === webSocket) RoomdClient.socket = null
+            RoomdClient.state = State.CLOSED
+            RoomdClient.failAllPendingSessions("koneksi putus")
+            RoomdClient.notifyListeners { it.onDisconnected("koneksi ditutup daemon", true) }
+            RoomdClient.scheduleReconnect()
         }
 
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-            if (intentionalClose) return
-            if (socket === webSocket) socket = null
-            state = State.CLOSED
-            failAllPendingSessions("koneksi putus")
+            if (RoomdClient.intentionalClose) return
+            if (RoomdClient.socket === webSocket) RoomdClient.socket = null
+            RoomdClient.state = State.CLOSED
+            RoomdClient.failAllPendingSessions("koneksi putus")
             // Pesan error TIDAK PERNAH memuat token (token tidak ada
             // di URL maupun di objek error ini).
             val reason = "koneksi gagal (${t.message ?: t.javaClass.simpleName})"
-            notifyListeners { it.onDisconnected(reason, true) }
-            scheduleReconnect()
+            RoomdClient.notifyListeners { it.onDisconnected(reason, true) }
+            RoomdClient.scheduleReconnect()
         }
 
         private fun handleMessage(json: JSONObject) {
             when (json.optString("type", "")) {
                 "auth_required" -> {
-                    if (state != State.READY) {
-                        state = State.AUTHENTICATING
+                    if (RoomdClient.state != State.READY) {
+                        RoomdClient.state = State.AUTHENTICATING
                         // Token dikirim HANYA di pesan auth ini, lewat
                         // wss (TLS). Nilai token TIDAK PERNAH di-log.
                         val auth = JSONObject().apply {
@@ -510,7 +510,7 @@ object RoomdClient {
                             put("token", authToken)
                         }
                         try {
-                            socket?.send(auth.toString())
+                            RoomdClient.socket?.send(auth.toString())
                         } catch (_: Exception) {
                             // Gagal kirim auth: biarkan auth timeout
                             // yang menutup koneksi.
@@ -518,26 +518,26 @@ object RoomdClient {
                     }
                 }
                 "auth_ok" -> {
-                    state = State.AUTHENTICATING
+                    RoomdClient.state = State.AUTHENTICATING
                 }
                 "hello" -> {
-                    mainHandler.removeCallbacks(authTimeoutRunnable)
-                    state = State.READY
-                    reconnectAttempt = 0
-                    failedAuthToken = null
-                    helloThread = json.optString("thread", "").takeIf { it.isNotEmpty() }
-                    helloAccount = json.optString("account", "").takeIf { it.isNotEmpty() }
-                    notifyListeners {
+                    RoomdClient.mainHandler.removeCallbacks(RoomdClient.authTimeoutRunnable)
+                    RoomdClient.state = State.READY
+                    RoomdClient.reconnectAttempt = 0
+                    RoomdClient.failedAuthToken = null
+                    RoomdClient.helloThread = json.optString("thread", "").takeIf { it.isNotEmpty() }
+                    RoomdClient.helloAccount = json.optString("account", "").takeIf { it.isNotEmpty() }
+                    RoomdClient.notifyListeners {
                         it.onHello(
-                            helloAccount ?: "",
-                            helloThread ?: "",
+                            RoomdClient.helloAccount ?: "",
+                            RoomdClient.helloThread ?: "",
                             json.optString("gateway", ""),
                             json.optString("version", ""),
                         )
                     }
                 }
                 "sent" -> {
-                    notifyListeners {
+                    RoomdClient.notifyListeners {
                         it.onSent(
                             json.optString("request_id", ""),
                             json.optInt("stream", -1),
@@ -547,7 +547,7 @@ object RoomdClient {
                     }
                 }
                 "delta" -> {
-                    notifyListeners {
+                    RoomdClient.notifyListeners {
                         it.onDelta(
                             json.optString("session_id", ""),
                             json.optLong("message_seq", -1L),
@@ -556,7 +556,7 @@ object RoomdClient {
                     }
                 }
                 "message_start" -> {
-                    notifyListeners {
+                    RoomdClient.notifyListeners {
                         it.onMessageStart(
                             json.optString("session_id", ""),
                             json.optString("message_id", ""),
@@ -570,7 +570,7 @@ object RoomdClient {
                     // jalur delta v0.3.0 — jangan dibaca.
                     val text = json.optString("text", "")
                         .ifEmpty { json.optString("transcript", "") }
-                    notifyListeners {
+                    RoomdClient.notifyListeners {
                         it.onMessageDone(
                             json.optString("session_id", ""),
                             json.optLong("message_seq", -1L),
@@ -579,7 +579,7 @@ object RoomdClient {
                     }
                 }
                 "message_user" -> {
-                    notifyListeners {
+                    RoomdClient.notifyListeners {
                         it.onMessageUser(
                             json.optString("session_id", ""),
                             json.optString("text", ""),
@@ -587,7 +587,7 @@ object RoomdClient {
                     }
                 }
                 "agent_status" -> {
-                    notifyListeners {
+                    RoomdClient.notifyListeners {
                         it.onAgentStatus(
                             json.optString("session_id", ""),
                             json.optString("activity", ""),
@@ -595,7 +595,7 @@ object RoomdClient {
                     }
                 }
                 "timeout" -> {
-                    notifyListeners {
+                    RoomdClient.notifyListeners {
                         it.onTimeout(
                             json.optString("session_id", ""),
                             json.optString("note", ""),
@@ -603,29 +603,29 @@ object RoomdClient {
                     }
                 }
                 "sessions_updated" -> {
-                    notifyListeners {
+                    RoomdClient.notifyListeners {
                         it.onSessionsUpdated(json.optString("session_id", ""))
                     }
                 }
                 "session_resolved" -> {
                     val account = json.optString("account", "").ifEmpty { "marlowe" }
                     val title = json.optString("title", "")
-                    val entry = findPendingSession(account, title) ?: return
+                    val entry = RoomdClient.findPendingSession(account, title) ?: return
                     if (entry.stage != PendingSession.Stage.RESOLVE) return
                     if (json.optBoolean("found", false)) {
                         val sessionId = json.optString("session_id", "")
                         if (sessionId.isNotEmpty()) {
-                            finishSession(entry, sessionId, null)
+                            RoomdClient.finishSession(entry, sessionId, null)
                         } else {
-                            finishSession(entry, null, "session_resolved tanpa session_id")
+                            RoomdClient.finishSession(entry, null, "session_resolved tanpa session_id")
                         }
                     } else {
                         // Belum ada sesi untuk judul ini: buat baru.
-                        val ws = socket
-                        if (ws == null || state != State.READY) {
-                            finishSession(entry, null, "belum terhubung")
+                        val ws = RoomdClient.socket
+                        if (ws == null || RoomdClient.state != State.READY) {
+                            RoomdClient.finishSession(entry, null, "belum terhubung")
                         } else {
-                            sendSessionStart(ws, entry)
+                            RoomdClient.sendSessionStart(ws, entry)
                         }
                     }
                 }
@@ -634,8 +634,8 @@ object RoomdClient {
                     val title = json.optString("title", "")
                     val sessionId = json.optString("session_id", "")
                     if (sessionId.isEmpty()) return
-                    val entry = findPendingSession(account, title) ?: return
-                    finishSession(entry, sessionId, null)
+                    val entry = RoomdClient.findPendingSession(account, title) ?: return
+                    RoomdClient.finishSession(entry, sessionId, null)
                 }
                 "pong" -> {
                     // Balasan ping JSON daemon — tidak ada aksi.
@@ -644,24 +644,24 @@ object RoomdClient {
                     val error = json.optString("error", "error")
                     val requestId = json.optString("request_id", "")
                         .takeIf { it.isNotEmpty() }
-                    if (error == "unauthorized" && state != State.READY) {
-                        mainHandler.removeCallbacks(authTimeoutRunnable)
-                        failedAuthToken = authToken
-                        notifyAuthFailed("token ditolak daemon (unauthorized)")
-                        disconnect()
+                    if (error == "unauthorized" && RoomdClient.state != State.READY) {
+                        RoomdClient.mainHandler.removeCallbacks(RoomdClient.authTimeoutRunnable)
+                        RoomdClient.failedAuthToken = authToken
+                        RoomdClient.notifyAuthFailed("token ditolak daemon (unauthorized)")
+                        RoomdClient.disconnect()
                         return
                     }
-                    if (requestId == null && pendingSessions.isNotEmpty()) {
+                    if (requestId == null && RoomdClient.pendingSessions.isNotEmpty()) {
                         // Error session tanpa request_id (mis. "bad
                         // title", "unknown account: ...",
                         // "session_start failed: ..."): gagalkan semua
                         // permintaan session yang menunggu dengan teks
                         // asli daemon, jangan diam sampai timeout.
-                        val waiting = pendingSessions.values.toList()
-                        waiting.forEach { finishSession(it, null, error) }
+                        val waiting = RoomdClient.pendingSessions.values.toList()
+                        waiting.forEach { RoomdClient.finishSession(it, null, error) }
                         return
                     }
-                    notifyListeners { it.onError(requestId, error) }
+                    RoomdClient.notifyListeners { it.onError(requestId, error) }
                 }
                 else -> {
                     // Tipe tak dikenal (mis. {"type":"event",...}):
