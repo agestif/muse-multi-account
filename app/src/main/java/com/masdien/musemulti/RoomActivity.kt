@@ -330,6 +330,10 @@ class RoomActivity : AppCompatActivity() {
                 "butuh cek manual" to ContextCompat.getColor(this@RoomActivity, R.color.token_warn)
             RoomStore.RoomAgentStatus.BELUM_ADA_AKUN ->
                 "belum ada akun" to ContextCompat.getColor(this@RoomActivity, R.color.badge_offline)
+            RoomStore.RoomAgentStatus.MENGETIK ->
+                "mengetik…" to ContextCompat.getColor(this@RoomActivity, R.color.accent)
+            RoomStore.RoomAgentStatus.MENUNGGU ->
+                "menunggu balasan" to ContextCompat.getColor(this@RoomActivity, R.color.token_warn)
         }
         val statusView = TextView(this).apply {
             text = statusText
@@ -466,17 +470,6 @@ class RoomActivity : AppCompatActivity() {
         if (text.isEmpty()) return
         RoomStore.addMessage(this, RoomStore.SENDER_USER, text)
         input.setText("")
-        // Catatan jujur, sekali saja: dispatch belum ada di Fase 2.
-        if (!RoomStore.isDispatchNoteShown(this)) {
-            RoomStore.addSystemMessage(
-                this,
-                "Pesan tersimpan di room. Balasan otomatis agent belum " +
-                    "aktif (menyusul di Fase 3) — untuk sekarang, ketuk " +
-                    "agent di atas untuk membuka sesinya dan membalas " +
-                    "langsung di sana.",
-            )
-            RoomStore.markDispatchNoteShown(this)
-        }
         refresh()
         scrollToBottom()
     }
