@@ -68,6 +68,13 @@ import kotlin.math.abs
  *
  * Enter di keyboard = baris baru (v0.14; v0.11–v0.13 Enter malah
  * mengirim pesan). Pesan dikirim lewat tombol kirim di layar.
+ *
+ * Role agent (Fase 1 Ruang Muse): saat sesi agent pertama kali
+ * dibuka, rolePrompt-nya dikirim otomatis sebagai pesan pertama
+ * lewat SEND_MESSAGE_JS (lihat maybeSendRolePrompt). Sekali saja per
+ * slot — status tersimpan di AccountStore. Kalau kolom ketik / tombol
+ * kirim tidak ketemu setelah retry, agent ditandai "butuh cek manual"
+ * dan muncul toast, bukan gagal diam-diam.
  */
 open class MuseActivity : AppCompatActivity() {
 
@@ -113,6 +120,18 @@ open class MuseActivity : AppCompatActivity() {
     private val tokenCheckHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var tokenCheckWatchdog: Runnable? = null
 
+    /** Fase 1 Ruang Muse: pengiriman rolePrompt otomatis (sekali, saat
+     * sesi agent pertama kali dibuka). Pola retry mengikuti
+     * requestTokenCheck (v0.25): evaluateJavascript jalan async, jadi
+     * keberadaan fungsi JS dicek dulu lalu diulang sampai 5x tiap
+     * 1,5 detik; kalau kolom ketik / tombol kirim tidak ketemu juga,
+     * agent ditandai "butuh cek manual" (IMPLEMENTATION_SPEC.md 3.8).
+     * rolePromptAttempted = satu siklus percobaan per activity, supaya
+     * onPageFinished berikutnya (navigasi SPA) tidak mengirim ulang. */
+    private var rolePromptRetryCount = 0
+    private var rolePromptAttempted = false
+    private val rolePromptHandler = android.os.Handler(android.os.Looper.getMainLooper())
+
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -130,12 +149,13 @@ open class MuseActivity : AppCompatActivity() {
                     // v0.20): halaman login/auth berarti sesi mati;
                     // halaman muse.ai lain berarti sesi masih hidup.
                     // Heuristik URL saja — tidak menebak DOM.
+                    // Heuristik URL saja — tidak menebak DOM.
+                    val lower = url.lowercase()
+                    val onLoginPage = "login" in lower ||
+                        "signin" in lower ||
+                        "sign-in" in lower ||
+                        "/auth" in lower
                     mySlotId()?.let { slotId ->
-                        val lower = url.lowercase()
-                        val onLoginPage = "login" in lower ||
-                            "signin" in lower ||
-                            "sign-in" in lower ||
-                            "/auth" in lower
                         DashboardStore.setLoggedIn(this@MuseActivity, slotId, !onLoginPage)
                     }
                     // Enter di keyboard = baris baru (bukan kirim
@@ -154,6 +174,15 @@ open class MuseActivity : AppCompatActivity() {
                     // persen sisa + reset dari layar Usage — lihat
                     // TOKEN_JS. Best-effort, diam kalau tidak ketemu.
                     view.evaluateJavascript(TOKEN_JS, null)
+                    // Fase 1 Ruang Muse: pasang pengirim pesan chat
+                    // (lihat SEND_MESSAGE_JS), lalu kirim rolePrompt
+                    // sekali saat sesi agent pertama kali dibuka.
+                    // Jangan kirim kalau halaman login (sesi mati):
+                    // tidak ada kolom ketik di sana, dan percobaan
+                    // akan gagal lalu menandai agent butuh cek manual
+                    // padahal yang terjadi hanya belum login.
+                    view.evaluateJavascript(SEND_MESSAGE_JS, null)
+                    if (!onLoginPage) maybeSendRolePrompt()
                     // "Cek token" dari dashboard (v0.24, diperkuat
                     // v0.25, alur v0.28): TOKEN_JS mencoba Server
                     // Action dulu (tanpa buka Settings), lalu fallback
@@ -441,6 +470,107 @@ open class MuseActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * Fase 1 Ruang Muse: kirim rolePrompt sebagai pesan pertama saat
+     * sesi agent pertama kali dibuka (IMPLEMENTATION_SPEC.md 3.1).
+     *
+     * Syarat: slot ini punya role (AccountStore.getRole), rolePrompt
+     * belum pernah terkirim, dan halaman yang dimuat bukan halaman
+     * login. Sekali saja per slot — setelah terkirim, tanda tersimpan
+     * di AccountStore dan pembukaan berikutnya tidak mengirim ulang.
+     * Dipanggil dari onPageFinished; satu siklus percobaan per
+     * activity (rolePromptAttempted) supaya navigasi SPA tidak
+     * memicu pengiriman kedua.
+     */
+    private fun maybeSendRolePrompt() {
+        if (rolePromptAttempted) return
+        val slotId = mySlotId() ?: return
+        val role = AccountStore.getRole(this, slotId) ?: return
+        if (AccountStore.isRolePromptSent(this, slotId)) return
+        rolePromptAttempted = true
+        rolePromptRetryCount = 0
+        sendRolePrompt(slotId, role)
+    }
+
+    /**
+     * Kirim satu rolePrompt lewat JS (SEND_MESSAGE_JS). Pola retry
+     * mengikuti requestTokenCheck (v0.25): cek dulu apakah fungsi
+     * __museSendChatMessage sudah terdefinisi, ulang sampai 5x tiap
+     * 1,5 detik; kalau tetap belum ada, pasang ulang SEND_MESSAGE_JS
+     * lalu coba sekali lagi. Teks prompt di-escape lewat
+     * JSONObject.quote supaya aman jadi literal string JS.
+     */
+    private fun sendRolePrompt(slotId: String, role: AgentRole) {
+        if (!::webView.isInitialized) return
+        val promptJson = org.json.JSONObject.quote(role.rolePrompt)
+        webView.evaluateJavascript(
+            "typeof window.__museSendChatMessage === 'function' ? 'ok' : 'missing';",
+        ) { result ->
+            if (result?.contains("ok") == true) {
+                webView.evaluateJavascript(
+                    "window.__museSendChatMessage($promptJson);",
+                ) { sendResult ->
+                    handleRolePromptResult(slotId, role, sendResult)
+                }
+            } else if (rolePromptRetryCount < 5) {
+                rolePromptRetryCount++
+                rolePromptHandler.postDelayed({ sendRolePrompt(slotId, role) }, 1500)
+            } else {
+                // SEND_MESSAGE_JS belum terpasang (mis. halaman
+                // dimuat ulang sebelum inject selesai) — pasang ulang
+                // lalu coba sekali; hasilnya ditangani tanpa retry
+                // lagi (rolePromptRetryCount sudah habis).
+                webView.evaluateJavascript(SEND_MESSAGE_JS, null)
+                webView.evaluateJavascript(
+                    "window.__museSendChatMessage && window.__museSendChatMessage($promptJson);",
+                ) { sendResult ->
+                    handleRolePromptResult(slotId, role, sendResult)
+                }
+            }
+        }
+    }
+
+    /**
+     * Tanggapi hasil __museSendChatMessage ("sent" / "no-composer" /
+     * "no-send-button" / "error:..."). Kolom ketik atau tombol kirim
+     * yang belum muncul (SPA masih loading) di-retry sampai 5x tiap
+     * 1,5 detik; kalau tetap gagal, agent ditandai "butuh cek manual"
+     * (IMPLEMENTATION_SPEC.md 3.8) + toast yang kelihatan — JANGAN
+     * diam-diam gagal. Tanda terkirim HANYA ditulis saat hasil "sent".
+     */
+    private fun handleRolePromptResult(slotId: String, role: AgentRole, result: String?) {
+        val status = result?.trim()?.removeSurrounding("\"") ?: ""
+        when {
+            status == "sent" -> {
+                AccountStore.markRolePromptSent(this, slotId)
+                AccountStore.clearRolePromptFailed(this, slotId)
+                Toast.makeText(
+                    this,
+                    "Role ${role.displayName} aktif di sesi ini",
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+            status == "no-composer" || status == "no-send-button" -> {
+                if (rolePromptRetryCount < 5) {
+                    rolePromptRetryCount++
+                    rolePromptHandler.postDelayed({ sendRolePrompt(slotId, role) }, 1500)
+                } else {
+                    markRolePromptFailed(slotId, role)
+                }
+            }
+            else -> markRolePromptFailed(slotId, role)
+        }
+    }
+
+    private fun markRolePromptFailed(slotId: String, role: AgentRole) {
+        AccountStore.markRolePromptFailed(this, slotId)
+        Toast.makeText(
+            this,
+            "Role ${role.displayName} belum terkirim, agent butuh cek manual",
+            Toast.LENGTH_LONG,
+        ).show()
+    }
+
     /** Slot akun sesi ini (dari class activity-nya). */
     private fun mySlotId(): String? =
         AccountRegistry.slots.firstOrNull { it.activity == this::class.java }?.id
@@ -477,6 +607,8 @@ open class MuseActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        // Fase 1 Ruang Muse: batalkan retry rolePrompt yang tertunda.
+        rolePromptHandler.removeCallbacksAndMessages(null)
         // Jangan destroy WebView saat switch akun: MainActivity memakai
         // REORDER_TO_FRONT, jadi proses ini tetap hidup di background.
         if (::webView.isInitialized) {
@@ -2102,6 +2234,110 @@ open class MuseActivity : AppCompatActivity() {
                   window.MuseDownloadBridge.onFileError(
                     String(err && err.message || err));
                 });
+              };
+            })();
+        """
+
+        /**
+         * Pengirim pesan chat (Fase 1 Ruang Muse).
+         *
+         * Dipakai maybeSendRolePrompt untuk mengirim rolePrompt sebagai
+         * pesan pertama sesi agent. Cara kerja: cari kolom ketik
+         * (textarea / contenteditable / testid composer), isi teksnya
+         * (setter native + event input, supaya framework halaman
+         * mendeteksi perubahan — cara yang sama seperti
+         * ENTER_NEWLINE_JS), lalu klik tombol kirim.
+         *
+         * Selector dibuat LEBAR dengan sengaja (pelajaran v0.17 di
+         * NOTIFY_JS: menebak DOM sempit gagal total di HP user).
+         * Mengembalikan status string ke Kotlin: "sent" /
+         * "no-composer" / "no-send-button" / "error:...". Kalau
+         * muse.ai mengubah tampilan, yang diperbaiki cukup konstanta
+         * ini (nanti dipindah ke DomSelectors.kt, IMPLEMENTATION_SPEC.md 4).
+         *
+         * Batasan: Enter TIDAK dipakai untuk mengirim — ENTER_NEWLINE_JS
+         * mengubah Enter jadi baris baru di kolom ketik, jadi pesan
+         * hanya bisa terkirim lewat klik tombol kirim.
+         */
+        private const val SEND_MESSAGE_JS = """
+            (function() {
+              if (window.__museSendChatMessage) return;
+              function findComposer() {
+                var sels = [
+                  'textarea',
+                  '[contenteditable="true"]',
+                  '[data-testid*="composer" i]',
+                  '[data-testid*="chat-input" i]',
+                  '[placeholder*="tanya" i]',
+                  '[placeholder*="ask" i]',
+                  '[placeholder*="message" i]'
+                ];
+                for (var i = 0; i < sels.length; i++) {
+                  try {
+                    var els = document.querySelectorAll(sels[i]);
+                    for (var j = 0; j < els.length; j++) {
+                      var el = els[j];
+                      if (!el.getClientRects || el.getClientRects().length === 0) continue;
+                      if (el.disabled || el.readOnly) continue;
+                      return el;
+                    }
+                  } catch (e) {}
+                }
+                return null;
+              }
+              function setComposerText(el, text) {
+                try {
+                  el.focus();
+                  var tag = (el.tagName || '').toLowerCase();
+                  if (tag === 'textarea') {
+                    var setter = Object.getOwnPropertyDescriptor(
+                      window.HTMLTextAreaElement.prototype, 'value').set;
+                    setter.call(el, text);
+                    el.dispatchEvent(new Event('input', {bubbles:true}));
+                  } else if (el.isContentEditable) {
+                    if (document.execCommand('insertText', false, text)) return true;
+                    el.textContent = text;
+                    el.dispatchEvent(new Event('input', {bubbles:true}));
+                  } else {
+                    el.value = text;
+                    el.dispatchEvent(new Event('input', {bubbles:true}));
+                  }
+                  return true;
+                } catch (e) { return false; }
+              }
+              function findSendButton() {
+                var sels = [
+                  '[aria-label*="kirim" i]',
+                  '[aria-label*="send" i]',
+                  '[data-testid*="send" i]',
+                  '[title*="kirim" i]',
+                  '[title*="send" i]'
+                ];
+                for (var i = 0; i < sels.length; i++) {
+                  try {
+                    var el = document.querySelector(sels[i]);
+                    if (el && !el.disabled) return el;
+                  } catch (e) {}
+                }
+                var btns = document.querySelectorAll('button, [role="button"]');
+                for (var j = 0; j < btns.length; j++) {
+                  var t = (btns[j].getAttribute('aria-label') || btns[j].innerText || '').trim().toLowerCase();
+                  if (t === 'kirim' || t === 'send' || t.indexOf('kirim pesan') === 0) return btns[j];
+                }
+                return null;
+              }
+              window.__museSendChatMessage = function(text) {
+                try {
+                  var composer = findComposer();
+                  if (!composer) return 'no-composer';
+                  if (!setComposerText(composer, text)) return 'error-set-text';
+                  var btn = findSendButton();
+                  if (!btn) return 'no-send-button';
+                  btn.click();
+                  return 'sent';
+                } catch (e) {
+                  return 'error:' + String(e && e.message || e);
+                }
               };
             })();
         """
