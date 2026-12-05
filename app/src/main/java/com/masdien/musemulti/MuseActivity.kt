@@ -72,7 +72,7 @@ import kotlin.math.abs
  * Notifikasi (v0.14): saat Muse selesai menjawab di akun ini,
  * aplikasi menampilkan notifikasi dengan nama akun — ketuk untuk
  * membuka sesi akun itu. Deteksi "selesai" mengawasi tombol Stop
- * di halaman (best-effort, lihat NOTIFY_JS). Kalau sesi ini sedang
+ * di halaman (best-effort, lihat DomSelectors.NOTIFY_JS). Kalau sesi ini sedang
  * dibuka, notif dilewati karena user sudah melihat jawabannya.
  *
  * Enter di keyboard = baris baru (v0.14; v0.11–v0.13 Enter malah
@@ -80,10 +80,20 @@ import kotlin.math.abs
  *
  * Role agent (Fase 1 Ruang Muse): saat sesi agent pertama kali
  * dibuka, rolePrompt-nya dikirim otomatis sebagai pesan pertama
- * lewat SEND_MESSAGE_JS (lihat maybeSendRolePrompt). Sekali saja per
- * slot — status tersimpan di AccountStore. Kalau kolom ketik / tombol
- * kirim tidak ketemu setelah retry, agent ditandai "butuh cek manual"
- * dan muncul toast, bukan gagal diam-diam.
+ * lewat DomSelectors.SEND_MESSAGE_JS (lihat maybeSendRolePrompt).
+ * Sekali saja per slot — status tersimpan di AccountStore. Kalau
+ * kolom ketik / tombol kirim tidak ketemu setelah retry, agent
+ * ditandai "butuh cek manual" dan muncul toast, bukan gagal diam-diam.
+ *
+ * Dispatch room (Fase 3-5): Dispatcher di proses utama mengantre
+ * pesan room di RoomStore lalu membangunkan sesi ini lewat Intent
+ * (EXTRA_DISPATCH_ID). Sesi ini mengambil antrean (satu dalam satu
+ * waktu per slot), menunggu rolePrompt selesai supaya tidak berebut
+ * kolom ketik, lalu mengirim lewat DomSelectors.SEND_MESSAGE_JS
+ * (lihat maybeSendDispatch). Balasan Muse diambil teks penuhnya
+ * (DomSelectors.REPLY_TEXT_JS) dan dimasukkan ke room lewat
+ * NotifyBridge — balasan untuk rolePrompt / chat manual TIDAK masuk
+ * room. Timeout 2 menit diurus Dispatcher (proses utama).
  *
  * Loading + error (Fase 2): saat halaman dimuat tampil indikator
  * "Memuat muse.ai…" (bukan layar putih kosong); kalau gagal (jaringan
@@ -146,6 +156,21 @@ open class MuseActivity : AppCompatActivity() {
     private var rolePromptAttempted = false
     private val rolePromptHandler = android.os.Handler(android.os.Looper.getMainLooper())
 
+    /** Fase 3 Ruang Muse: pengiriman pesan room ke agent ini
+     * (Dispatcher di proses utama mengantre lewat RoomStore, sesi
+     * ini mengambil + mengirim — lihat maybeSendDispatch).
+     * pageReady = halaman sudah selesai dimuat (bukan halaman login);
+     * dispatch hanya dikirim saat halaman siap, dan sesudah
+     * rolePrompt selesai (terkirim atau gagal — lihat
+     * handleRolePromptResult / markRolePromptFailed).
+     * activeDispatchId = dispatch yang sedang dikirim/ditunggu
+     * balasannya di sesi ini (satu dalam satu waktu per slot). */
+    private var pageReady = false
+    private var lastPageIsLogin = true
+    private var dispatchRetryCount = 0
+    private var activeDispatchId: String? = null
+    private val dispatchHandler = android.os.Handler(android.os.Looper.getMainLooper())
+
     /** Fase 2: overlay loading + error (Adna 5 Des: login sempat blank
      * putih di 4G — WebView fresh mengunduh bundle muse.ai tanpa
      * indikator apa pun, jadi kelihatan rusak). */
@@ -174,6 +199,10 @@ open class MuseActivity : AppCompatActivity() {
                     // Fase 2: halaman mulai dimuat — tampilkan indikator
                     // loading, sembunyikan error sebelumnya.
                     pageLoadFailed = false
+                    // Fase 3: halaman baru mulai dimuat — dispatch
+                    // menunggu sampai halaman siap lagi.
+                    pageReady = false
+                    lastPageIsLogin = false
                     hideError()
                     showLoading()
                 }
@@ -196,6 +225,9 @@ open class MuseActivity : AppCompatActivity() {
                         "signin" in lower ||
                         "sign-in" in lower ||
                         "/auth" in lower
+                    // Fase 3: halaman siap — tandai untuk dispatch.
+                    pageReady = true
+                    lastPageIsLogin = onLoginPage
                     mySlotId()?.let { slotId ->
                         DashboardStore.setLoggedIn(this@MuseActivity, slotId, !onLoginPage)
                     }
@@ -209,21 +241,24 @@ open class MuseActivity : AppCompatActivity() {
                     view.evaluateJavascript(DOWNLOAD_BRIDGE_JS, null)
                     // Pengawas jawaban Muse: saat Muse selesai
                     // menjawab, bridge "MuseNotifyBridge" dipanggil
-                    // (lihat NOTIFY_JS).
-                    view.evaluateJavascript(NOTIFY_JS, null)
+                    // (lihat DomSelectors.NOTIFY_JS).
+                    view.evaluateJavascript(DomSelectors.NOTIFY_JS, null)
                     // Pembaca meter token (v0.23): mencoba membaca
                     // persen sisa + reset dari layar Usage — lihat
                     // TOKEN_JS. Best-effort, diam kalau tidak ketemu.
                     view.evaluateJavascript(TOKEN_JS, null)
                     // Fase 1 Ruang Muse: pasang pengirim pesan chat
-                    // (lihat SEND_MESSAGE_JS), lalu kirim rolePrompt
-                    // sekali saat sesi agent pertama kali dibuka.
-                    // Jangan kirim kalau halaman login (sesi mati):
-                    // tidak ada kolom ketik di sana, dan percobaan
-                    // akan gagal lalu menandai agent butuh cek manual
-                    // padahal yang terjadi hanya belum login.
-                    view.evaluateJavascript(SEND_MESSAGE_JS, null)
-                    if (!onLoginPage) maybeSendRolePrompt()
+                    // (lihat DomSelectors.SEND_MESSAGE_JS), lalu kirim
+                    // rolePrompt sekali saat sesi agent pertama kali
+                    // dibuka. Jangan kirim kalau halaman login (sesi
+                    // mati): tidak ada kolom ketik di sana, dan
+                    // percobaan akan gagal lalu menandai agent butuh
+                    // cek manual padahal yang terjadi hanya belum login.
+                    view.evaluateJavascript(DomSelectors.SEND_MESSAGE_JS, null)
+                    if (!onLoginPage) {
+                        maybeSendRolePrompt()
+                        maybeSendDispatch()
+                    }
                     // "Cek token" dari dashboard (v0.24, diperkuat
                     // v0.25, alur v0.28): TOKEN_JS mencoba Server
                     // Action dulu (tanpa buka Settings), lalu fallback
@@ -323,7 +358,7 @@ open class MuseActivity : AppCompatActivity() {
             // lewat sini sebagai base64 lalu disimpan ke Downloads.
             addJavascriptInterface(DownloadBridge(), "MuseDownloadBridge")
             // Bridge untuk notif "Muse selesai menjawab" (lihat
-            // NOTIFY_JS + NotifyBridge).
+            // DomSelectors.NOTIFY_JS + NotifyBridge).
             addJavascriptInterface(NotifyBridge(), "MuseNotifyBridge")
             // Bridge untuk pembaca token (v0.23, lihat TOKEN_JS).
             addJavascriptInterface(TokenBridge(), "MuseTokenBridge")
@@ -739,12 +774,13 @@ open class MuseActivity : AppCompatActivity() {
     }
 
     /**
-     * Kirim satu rolePrompt lewat JS (SEND_MESSAGE_JS). Pola retry
-     * mengikuti requestTokenCheck (v0.25): cek dulu apakah fungsi
-     * __museSendChatMessage sudah terdefinisi, ulang sampai 5x tiap
-     * 1,5 detik; kalau tetap belum ada, pasang ulang SEND_MESSAGE_JS
-     * lalu coba sekali lagi. Teks prompt di-escape lewat
-     * JSONObject.quote supaya aman jadi literal string JS.
+     * Kirim satu rolePrompt lewat JS (DomSelectors.SEND_MESSAGE_JS).
+     * Pola retry mengikuti requestTokenCheck (v0.25): cek dulu apakah
+     * fungsi __museSendChatMessage sudah terdefinisi, ulang sampai 5x
+     * tiap 1,5 detik; kalau tetap belum ada, pasang ulang
+     * DomSelectors.SEND_MESSAGE_JS lalu coba sekali lagi. Teks prompt
+     * di-escape lewat JSONObject.quote supaya aman jadi literal
+     * string JS.
      */
     private fun sendRolePrompt(slotId: String, role: AgentRole) {
         if (!::webView.isInitialized) return
@@ -762,11 +798,11 @@ open class MuseActivity : AppCompatActivity() {
                 rolePromptRetryCount++
                 rolePromptHandler.postDelayed({ sendRolePrompt(slotId, role) }, 1500)
             } else {
-                // SEND_MESSAGE_JS belum terpasang (mis. halaman
-                // dimuat ulang sebelum inject selesai) — pasang ulang
-                // lalu coba sekali; hasilnya ditangani tanpa retry
-                // lagi (rolePromptRetryCount sudah habis).
-                webView.evaluateJavascript(SEND_MESSAGE_JS, null)
+                // DomSelectors.SEND_MESSAGE_JS belum terpasang (mis.
+                // halaman dimuat ulang sebelum inject selesai) —
+                // pasang ulang lalu coba sekali; hasilnya ditangani
+                // tanpa retry lagi (rolePromptRetryCount sudah habis).
+                webView.evaluateJavascript(DomSelectors.SEND_MESSAGE_JS, null)
                 webView.evaluateJavascript(
                     "window.__museSendChatMessage && window.__museSendChatMessage($promptJson);",
                 ) { sendResult ->
@@ -795,6 +831,8 @@ open class MuseActivity : AppCompatActivity() {
                     "Role ${role.displayName} aktif di sesi ini",
                     Toast.LENGTH_SHORT,
                 ).show()
+                // Fase 3: rolePrompt selesai — dispatch boleh jalan.
+                maybeSendDispatch()
             }
             status == "no-composer" || status == "no-send-button" -> {
                 if (rolePromptRetryCount < 5) {
@@ -815,6 +853,182 @@ open class MuseActivity : AppCompatActivity() {
             "Role ${role.displayName} belum terkirim, agent butuh cek manual",
             Toast.LENGTH_LONG,
         ).show()
+        // Fase 3: rolePrompt selesai (gagal) — dispatch tetap boleh
+        // jalan (kolom ketik mungkin sudah bisa dipakai manual).
+        maybeSendDispatch()
+    }
+
+
+    /**
+     * Ambil + kirim satu dispatch antrean untuk slot ini (Fase 3).
+     * Syarat: halaman siap (bukan halaman login), rolePrompt sudah
+     * selesai (terkirim atau gagal — supaya dua pesan tidak berebut
+     * kolom ketik yang sama), dan tidak ada dispatch lain yang sedang
+     * berjalan di slot ini. Dipanggil dari onPageFinished,
+     * onNewIntent (EXTRA_DISPATCH_ID), dan sesudah rolePrompt selesai.
+     */
+    private fun maybeSendDispatch() {
+        reconcileActiveDispatch()
+        if (activeDispatchId != null) return
+        if (!pageReady || lastPageIsLogin) return
+        val slotId = mySlotId() ?: return
+        val role = AccountStore.getRole(this, slotId) ?: return
+        if (!AccountStore.isRolePromptSent(this, slotId) &&
+            !AccountStore.isRolePromptFailed(this, slotId)
+        ) return
+        val dispatch = RoomStore.claimNextDispatch(this, slotId) ?: return
+        activeDispatchId = dispatch.id
+        dispatchRetryCount = 0
+        sendDispatch(slotId, dispatch)
+    }
+
+    /** Bersihkan penanda dispatch aktif kalau record-nya sudah terminal
+     * (dibalas / gagal / timeout — timeout ditandai proses utama). */
+    private fun reconcileActiveDispatch() {
+        val id = activeDispatchId ?: return
+        val dispatch = RoomStore.getDispatch(this, id)
+        if (dispatch == null ||
+            dispatch.state == RoomStore.DISPATCH_REPLIED ||
+            dispatch.state == RoomStore.DISPATCH_FAILED ||
+            dispatch.state == RoomStore.DISPATCH_TIMEOUT
+        ) {
+            activeDispatchId = null
+        }
+    }
+
+    /**
+     * Kirim satu dispatch room lewat JS (DomSelectors.SEND_MESSAGE_JS).
+     * Pola retry SAMA seperti sendRolePrompt: cek fungsi dulu, ulang
+     * sampai 5x tiap 1,5 detik; kalau tetap belum ada, pasang ulang
+     * JS lalu coba sekali lagi. Kalau kolom ketik / tombol kirim
+     * tidak ketemu juga, dispatch ditandai gagal (bukan diam-diam).
+     */
+    private fun sendDispatch(slotId: String, dispatch: RoomStore.RoomDispatch) {
+        if (!::webView.isInitialized) {
+            failDispatch(slotId, dispatch, "sesi belum siap")
+            return
+        }
+        val textJson = org.json.JSONObject.quote(dispatch.text)
+        webView.evaluateJavascript(
+            "typeof window.__museSendChatMessage === 'function' ? 'ok' : 'missing';",
+        ) { result ->
+            if (result?.contains("ok") == true) {
+                webView.evaluateJavascript(
+                    "window.__museSendChatMessage($textJson);",
+                ) { sendResult ->
+                    handleDispatchResult(slotId, dispatch, sendResult)
+                }
+            } else if (dispatchRetryCount < 5) {
+                dispatchRetryCount++
+                dispatchHandler.postDelayed({ sendDispatch(slotId, dispatch) }, 1500)
+            } else {
+                // JS belum terpasang — pasang ulang lalu coba sekali.
+                webView.evaluateJavascript(DomSelectors.SEND_MESSAGE_JS, null)
+                webView.evaluateJavascript(
+                    "window.__museSendChatMessage && window.__museSendChatMessage($textJson);",
+                ) { sendResult ->
+                    handleDispatchResult(slotId, dispatch, sendResult)
+                }
+            }
+        }
+    }
+
+    /**
+     * Tanggapi hasil __museSendChatMessage untuk satu dispatch.
+     * "sent" -> tandai SENT, bersihkan flag gagal, dan biarkan
+     * NotifyBridge menunggu balasan (timeout 2 menit diurus
+     * Dispatcher). "no-composer" / "no-send-button" (SPA masih
+     * loading) di-retry sampai 5x; kalau tetap gagal, dispatch
+     * ditandai FAILED + pesan sistem + event (LoopCoordinator
+     * menjeda task-nya, bukan diam-diam).
+     */
+    private fun handleDispatchResult(
+        slotId: String,
+        dispatch: RoomStore.RoomDispatch,
+        result: String?,
+    ) {
+        val status = result?.trim()?.removeSurrounding("\"") ?: ""
+        when {
+            status == "sent" -> {
+                RoomStore.markDispatchSent(this, dispatch.id)
+                RoomStore.clearDispatchFailedSlot(this, slotId)
+            }
+            status == "no-composer" || status == "no-send-button" -> {
+                if (dispatchRetryCount < 5) {
+                    dispatchRetryCount++
+                    dispatchHandler.postDelayed({ sendDispatch(slotId, dispatch) }, 1500)
+                } else {
+                    failDispatch(slotId, dispatch, "kolom ketik tidak ketemu")
+                }
+            }
+            else -> failDispatch(slotId, dispatch, "gagal kirim ($status)")
+        }
+    }
+
+    private fun failDispatch(
+        slotId: String,
+        dispatch: RoomStore.RoomDispatch,
+        reason: String,
+    ) {
+        RoomStore.markDispatchFailed(this, dispatch.id, reason)
+        RoomStore.setDispatchFailedSlot(this, slotId)
+        activeDispatchId = null
+        RoomStore.addSystemMessage(
+            this,
+            "Pengiriman ke ${AccountStore.getRole(this, slotId)?.displayName ?: "Agent"} gagal ($reason).",
+        )
+        RoomBus.postDispatchFailed(this, slotId, dispatch.id, reason)
+    }
+
+    /**
+     * Ambil teks balasan penuh Muse lewat DomSelectors.REPLY_TEXT_JS
+     * (dipanggil NotifyBridge saat Muse selesai menjawab dan ada
+     * dispatch yang menunggu). Hasil evaluateJavascript adalah string
+     * JSON (termasuk tanda kutip) — didekode lewat JSONObject.
+     * Kalau teks kosong, pakai cuplikan 140 karakter dari DomSelectors.NOTIFY_JS.
+     * Balasan disimpan sebagai pesan agent di room + handoff (kalau
+     * bagian dari task) + event ke RoomBus. Balasan untuk rolePrompt
+     * atau chat manual (tidak ada dispatch aktif) TIDAK masuk room.
+     *
+     * evaluateJavascript HANYA boleh di thread UI — NotifyBridge
+     * jalan di thread bridge, jadi dibungkus runOnUiThread.
+     */
+    private fun fetchAndReportReply(slotId: String, snippet: String) {
+        val dispatchId = activeDispatchId ?: return
+        runOnUiThread {
+            if (!::webView.isInitialized) return@runOnUiThread
+            val current = RoomStore.getDispatch(this, dispatchId)
+            if (current?.state != RoomStore.DISPATCH_SENT) {
+                // Sudah gagal/timeout selagi menunggu giliran UI.
+                if (activeDispatchId == dispatchId) activeDispatchId = null
+                return@runOnUiThread
+            }
+            webView.evaluateJavascript(DomSelectors.REPLY_TEXT_JS) { result ->
+                val full = try {
+                    org.json.JSONObject("{\"t\":$result}").optString("t", "")
+                } catch (_: Exception) {
+                    ""
+                }
+                val text = full.ifEmpty { snippet.trim() }
+                if (text.isEmpty()) {
+                    val dispatch = RoomStore.getDispatch(this, dispatchId)
+                    if (dispatch == null) {
+                        if (activeDispatchId == dispatchId) activeDispatchId = null
+                    } else {
+                        failDispatch(slotId, dispatch, "balasan kosong")
+                    }
+                    return@evaluateJavascript
+                }
+                RoomStore.markDispatchReplied(this, dispatchId, text)
+                RoomStore.addMessage(this, slotId, text)
+                val dispatch = RoomStore.getDispatch(this, dispatchId)
+                if (dispatch?.kind == Dispatcher.KIND_TASK && dispatch.taskId != null) {
+                    RoomStore.saveHandoff(this, dispatch.taskId, text)
+                }
+                activeDispatchId = null
+                RoomBus.postReply(this, slotId, dispatchId)
+            }
+        }
     }
 
     /** Slot akun sesi ini (dari class activity-nya). */
@@ -833,6 +1047,12 @@ open class MuseActivity : AppCompatActivity() {
         // onPageFinished berikutnya tidak memicu pengecekan basi.
         if (intent.getBooleanExtra(EXTRA_USAGE, false)) {
             startTokenCheck()
+        }
+        // Fase 3: Dispatcher membangunkan sesi ini untuk satu
+        // dispatch (EXTRA_DISPATCH_ID). Halaman mungkin belum siap —
+        // maybeSendDispatch menunggu pageReady + rolePrompt selesai.
+        if (intent.hasExtra(EXTRA_DISPATCH_ID)) {
+            maybeSendDispatch()
         }
     }
 
@@ -855,6 +1075,8 @@ open class MuseActivity : AppCompatActivity() {
     override fun onDestroy() {
         // Fase 1 Ruang Muse: batalkan retry rolePrompt yang tertunda.
         rolePromptHandler.removeCallbacksAndMessages(null)
+        // Fase 3: batalkan retry dispatch yang tertunda.
+        dispatchHandler.removeCallbacksAndMessages(null)
         // Fase 2: batalkan watchdog muat lama + penunda sembunyi loading.
         pageStateHandler.removeCallbacksAndMessages(null)
         // Jangan destroy WebView saat switch akun: MainActivity memakai
@@ -1044,15 +1266,23 @@ open class MuseActivity : AppCompatActivity() {
 
     /**
      * Dipanggil halaman web lewat JavascriptInterface "MuseNotifyBridge"
-     * saat Muse selesai menjawab (lihat NOTIFY_JS). Berjalan di thread
-     * background — NotificationManager boleh dipanggil dari thread
-     * mana saja. Kalau sesi ini sedang dibuka (foreground), user
-     * sudah melihat jawabannya, jadi notif dilewati.
+     * saat Muse selesai menjawab (lihat DomSelectors.NOTIFY_JS).
+     * Berjalan di thread background — NotificationManager boleh
+     * dipanggil dari thread mana saja. Kalau sesi ini sedang dibuka
+     * (foreground), user sudah melihat jawabannya, jadi notif dilewati.
      */
     private inner class NotifyBridge {
         @JavascriptInterface
         fun onReplyStarted() {
-            // Sinyal deteksi saja; tidak ada aksi (dulu Toast diagnostik v0.18-debug, dihapus di v0.19).
+            // Fase 3: kalau ada dispatch yang menunggu, tandai agent
+            // sedang mengetik (roster + indikator di room).
+            val slotId =
+                AccountRegistry.slots.firstOrNull {
+                    it.activity == this@MuseActivity::class.java
+                }?.id ?: return
+            val dispatchId = activeDispatchId ?: return
+            RoomStore.setDispatchTyping(this@MuseActivity, dispatchId, true)
+            RoomBus.postTyping(this@MuseActivity, slotId, dispatchId, true)
         }
 
         @JavascriptInterface
@@ -1067,6 +1297,14 @@ open class MuseActivity : AppCompatActivity() {
             // kalau user tidak sedang melihat sesi ini.
             DashboardStore.recordReply(this@MuseActivity, slotId, markUnread = !fg)
             BadgeHelper.syncBadge(this@MuseActivity)
+            // Fase 3-5: kalau ada dispatch room yang menunggu balasan,
+            // ambil teks penuhnya dan masukkan ke room (bukan notif).
+            // Jalan walau sesi sedang dibuka — room tetap butuh balasannya.
+            val pendingId = activeDispatchId
+            if (pendingId != null) {
+                RoomStore.setDispatchTyping(this@MuseActivity, pendingId, false)
+                fetchAndReportReply(slotId, snippet)
+            }
             if (fg) return
             // Akun yang dibisukan tetap menghitung statistik tapi
             // tidak memunculkan notifikasi.
@@ -2278,158 +2516,12 @@ open class MuseActivity : AppCompatActivity() {
         """
 
         /**
-         * Notifikasi "Muse selesai menjawab" (v0.14, diperkuat v0.16,
-         * ditulis ulang v0.17).
-         *
-         * Pelajaran dari v0.15/v0.16: dua-duanya gagal total di HP user
-         * (notif live tidak pernah muncul) padahal izin nyala dan JS
-         * injeksi jalan (Enter jadi baris baru terbukti). Penyebabnya:
-         * deteksi lama menebak-nebak struktur DOM muse.ai — selector
-         * tombol Stop dan selector balasan asisten — dan ternyata
-         * keduanya tidak cocok dengan halaman aslinya.
-         *
-         * v0.17 tidak lagi menebak DOM. Sinyal utamanya adalah
-         * pertumbuhan teks halaman itu sendiri (tidak peduli elemen
-         * apa): saat Muse menjawab, teks di <main> (atau body) tumbuh
-         * terus; saat berhenti tumbuh ~3 detik (2x cek 1,5 detik),
-         * jawaban dianggap selesai. Teks harus tumbuh >20 karakter
-         * di 2 cek berurutan baru dianggap streaming (supaya render
-         * malas / perubahan kecil tidak dikira balasan baru). Cek
-         * pertama cuma mencatat panjang teks awal. Tombol Stop tetap
-         * dipakai sebagai sinyal tambahan (selector lebar v0.16):
-         * kalau tombol Stop pernah terlihat lalu hilang, notif
-         * langsung dikirim tanpa menunggu stabilisasi.
-         *
-         * Pengawasnya MutationObserver di body (dibatasi max 1x per
-         * 500 ms supaya innerText tidak dihitung tiap mutasi) +
-         * pengecekan ulang tiap 1,5 detik. Cuplikan notif tetap dari
-         * selector balasan asisten; kalau tidak ketemu, aplikasi
-         * menampilkan "Muse selesai menjawab".
+         * NOTIFY_JS + SEND_MESSAGE_JS SUDAH PINDAH ke DomSelectors.kt
+         * (Fase 5): satu file terpusat untuk semua selector muse.ai.
+         * Dipakai di sini sebagai DomSelectors.NOTIFY_JS /
+         * DomSelectors.SEND_MESSAGE_JS — isinya byte-identik dengan
+         * versi Fase 1/2 (terverifikasi saat pembuatan DomSelectors).
          */
-        private const val NOTIFY_JS = """
-            (function() {
-              if (window.__museNotifyBridge) return;
-              window.__museNotifyBridge = true;
-              var generating = false;
-              var stopSeen = false;
-              var lastLen = 0;
-              var stableChecks = 0;
-              var growthChecks = 0;
-              var initialized = false;
-              var lastRun = 0;
-              var startedNotified = false;
-              function notifyStarted() {
-                if (startedNotified) return;
-                startedNotified = true;
-                try { window.MuseNotifyBridge.onReplyStarted(); } catch (e) {}
-              }
-              function rootEl() {
-                try { return document.querySelector('main') || document.body; }
-                catch (e) { return document.body; }
-              }
-              function rootTextLen() {
-                try {
-                  var r = rootEl();
-                  var t = r ? (r.innerText || '') : '';
-                  return t.length;
-                } catch (e) { return 0; }
-              }
-              function stopPresent() {
-                var sels = [
-                  '[aria-label*="Stop" i]',
-                  '[aria-label*="Berhenti" i]',
-                  '[aria-label*="Hentikan" i]',
-                  '[title*="Stop" i]',
-                  '[title*="Berhenti" i]',
-                  '[title*="Hentikan" i]'
-                ];
-                for (var i = 0; i < sels.length; i++) {
-                  try { if (document.querySelector(sels[i])) return true; } catch (e) {}
-                }
-                var els = document.querySelectorAll('button, [role="button"]');
-                for (var j = 0; j < els.length; j++) {
-                  var t = (els[j].innerText || '').trim().toLowerCase();
-                  if (t === 'stop' || t === 'berhenti' || t === 'hentikan' ||
-                      t === 'stop generating' || t === 'batalkan') return true;
-                }
-                return false;
-              }
-              function lastReplyText() {
-                var sels = [
-                  '[data-message-author-role="assistant"]',
-                  '[data-role="assistant"]',
-                  '[class*="assistant"]'
-                ];
-                for (var i = 0; i < sels.length; i++) {
-                  var els = document.querySelectorAll(sels[i]);
-                  for (var j = els.length - 1; j >= 0; j--) {
-                    var t = (els[j].innerText || '').replace(/\s+/g, ' ').trim();
-                    if (t.length > 10) return t;
-                  }
-                }
-                return '';
-              }
-              function finish() {
-                generating = false;
-                stopSeen = false;
-                stableChecks = 0;
-                growthChecks = 0;
-                lastLen = 0;
-                startedNotified = false;
-                try { window.MuseNotifyBridge.onReplyFinished(lastReplyText().slice(0, 140)); } catch (e) {}
-              }
-              function check() {
-                var stop = stopPresent();
-                var len = rootTextLen();
-                if (!initialized) {
-                  initialized = true;
-                  lastLen = len;
-                  if (stop) { stopSeen = true; generating = true; }
-                  return;
-                }
-                if (stop) {
-                  stopSeen = true;
-                  generating = true;
-                  stableChecks = 0;
-                  growthChecks = 0;
-                  lastLen = len;
-                  notifyStarted();
-                  return;
-                }
-                if (generating && stopSeen) { finish(); return; }
-                var growth = len - lastLen;
-                if (growth > 0) {
-                  lastLen = len;
-                  stableChecks = 0;
-                  if (growth > 20) {
-                    growthChecks++;
-                    if (growthChecks >= 2) {
-                      generating = true;
-                      notifyStarted();
-                    }
-                  }
-                  return;
-                }
-                if (growth < 0) { lastLen = len; stableChecks = 0; return; }
-                if (generating) {
-                  stableChecks++;
-                  if (stableChecks >= 2) finish();
-                } else {
-                  growthChecks = 0;
-                }
-              }
-              function checkThrottled() {
-                var now = Date.now();
-                if (now - lastRun < 500) return;
-                lastRun = now;
-                check();
-              }
-              new MutationObserver(checkThrottled).observe(document.body, {
-                childList: true, subtree: true, characterData: true
-              });
-              setInterval(check, 1500);
-            })();
-        """
 
         /**
          * Download file APAPUN dari halaman web, termasuk yang
@@ -2494,108 +2586,13 @@ open class MuseActivity : AppCompatActivity() {
         """
 
         /**
-         * Pengirim pesan chat (Fase 1 Ruang Muse).
-         *
-         * Dipakai maybeSendRolePrompt untuk mengirim rolePrompt sebagai
-         * pesan pertama sesi agent. Cara kerja: cari kolom ketik
-         * (textarea / contenteditable / testid composer), isi teksnya
-         * (setter native + event input, supaya framework halaman
-         * mendeteksi perubahan — cara yang sama seperti
-         * ENTER_NEWLINE_JS), lalu klik tombol kirim.
-         *
-         * Selector dibuat LEBAR dengan sengaja (pelajaran v0.17 di
-         * NOTIFY_JS: menebak DOM sempit gagal total di HP user).
-         * Mengembalikan status string ke Kotlin: "sent" /
-         * "no-composer" / "no-send-button" / "error:...". Kalau
-         * muse.ai mengubah tampilan, yang diperbaiki cukup konstanta
-         * ini (nanti dipindah ke DomSelectors.kt, IMPLEMENTATION_SPEC.md 4).
-         *
-         * Batasan: Enter TIDAK dipakai untuk mengirim — ENTER_NEWLINE_JS
-         * mengubah Enter jadi baris baru di kolom ketik, jadi pesan
-         * hanya bisa terkirim lewat klik tombol kirim.
+         * NOTIFY_JS + SEND_MESSAGE_JS SUDAH PINDAH ke DomSelectors.kt
+         * (Fase 5): satu file terpusat untuk semua selector muse.ai.
+         * Dipakai di sini sebagai DomSelectors.NOTIFY_JS /
+         * DomSelectors.SEND_MESSAGE_JS — isinya byte-identik dengan
+         * versi Fase 1/2 (terverifikasi saat pembuatan DomSelectors).
          */
-        private const val SEND_MESSAGE_JS = """
-            (function() {
-              if (window.__museSendChatMessage) return;
-              function findComposer() {
-                var sels = [
-                  'textarea',
-                  '[contenteditable="true"]',
-                  '[data-testid*="composer" i]',
-                  '[data-testid*="chat-input" i]',
-                  '[placeholder*="tanya" i]',
-                  '[placeholder*="ask" i]',
-                  '[placeholder*="message" i]'
-                ];
-                for (var i = 0; i < sels.length; i++) {
-                  try {
-                    var els = document.querySelectorAll(sels[i]);
-                    for (var j = 0; j < els.length; j++) {
-                      var el = els[j];
-                      if (!el.getClientRects || el.getClientRects().length === 0) continue;
-                      if (el.disabled || el.readOnly) continue;
-                      return el;
-                    }
-                  } catch (e) {}
-                }
-                return null;
-              }
-              function setComposerText(el, text) {
-                try {
-                  el.focus();
-                  var tag = (el.tagName || '').toLowerCase();
-                  if (tag === 'textarea') {
-                    var setter = Object.getOwnPropertyDescriptor(
-                      window.HTMLTextAreaElement.prototype, 'value').set;
-                    setter.call(el, text);
-                    el.dispatchEvent(new Event('input', {bubbles:true}));
-                  } else if (el.isContentEditable) {
-                    if (document.execCommand('insertText', false, text)) return true;
-                    el.textContent = text;
-                    el.dispatchEvent(new Event('input', {bubbles:true}));
-                  } else {
-                    el.value = text;
-                    el.dispatchEvent(new Event('input', {bubbles:true}));
-                  }
-                  return true;
-                } catch (e) { return false; }
-              }
-              function findSendButton() {
-                var sels = [
-                  '[aria-label*="kirim" i]',
-                  '[aria-label*="send" i]',
-                  '[data-testid*="send" i]',
-                  '[title*="kirim" i]',
-                  '[title*="send" i]'
-                ];
-                for (var i = 0; i < sels.length; i++) {
-                  try {
-                    var el = document.querySelector(sels[i]);
-                    if (el && !el.disabled) return el;
-                  } catch (e) {}
-                }
-                var btns = document.querySelectorAll('button, [role="button"]');
-                for (var j = 0; j < btns.length; j++) {
-                  var t = (btns[j].getAttribute('aria-label') || btns[j].innerText || '').trim().toLowerCase();
-                  if (t === 'kirim' || t === 'send' || t.indexOf('kirim pesan') === 0) return btns[j];
-                }
-                return null;
-              }
-              window.__museSendChatMessage = function(text) {
-                try {
-                  var composer = findComposer();
-                  if (!composer) return 'no-composer';
-                  if (!setComposerText(composer, text)) return 'error-set-text';
-                  var btn = findSendButton();
-                  if (!btn) return 'no-send-button';
-                  btn.click();
-                  return 'sent';
-                } catch (e) {
-                  return 'error:' + String(e && e.message || e);
-                }
-              };
-            })();
-        """
+
     }
 
     /** Satu permintaan download yang menunggu izin tulis (Android 9 saja). */
