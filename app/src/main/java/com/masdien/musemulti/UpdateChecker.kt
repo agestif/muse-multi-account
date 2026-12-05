@@ -6,7 +6,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * Cek update otomatis (v0.21).
+ * Cek update otomatis (v0.21; Fase 1 Ruang Muse: repoint ke fork agestif).
  *
  * Membandingkan versi terpasang (BuildConfig.VERSION_NAME) dengan
  * release terbaru di GitHub lewat API publik (tanpa auth).
@@ -25,7 +25,7 @@ object UpdateChecker {
     private const val KEY_LATEST_TAG = "latest_tag"
     private const val KEY_LATEST_APK_URL = "latest_apk_url"
     private const val API_URL =
-        "https://api.github.com/repos/sansandyy162-stack/muse-multi-account/releases/latest"
+        "https://api.github.com/repos/agestif/muse-multi-account/releases/latest"
     private const val CHECK_INTERVAL_MS = 24L * 60L * 60L * 1000L
     private const val CONNECT_TIMEOUT_MS = 8000
     private const val READ_TIMEOUT_MS = 8000
@@ -108,7 +108,7 @@ object UpdateChecker {
         val conn = (URL(API_URL).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             setRequestProperty("Accept", "application/vnd.github+json")
-            setRequestProperty("User-Agent", "MuseMultiAccount")
+            setRequestProperty("User-Agent", "RuangMuse")
             connectTimeout = CONNECT_TIMEOUT_MS
             readTimeout = READ_TIMEOUT_MS
         }
