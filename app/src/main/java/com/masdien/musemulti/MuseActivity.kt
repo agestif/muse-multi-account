@@ -78,22 +78,20 @@ import kotlin.math.abs
  * Enter di keyboard = baris baru (v0.14; v0.11–v0.13 Enter malah
  * mengirim pesan). Pesan dikirim lewat tombol kirim di layar.
  *
- * Role agent (Fase 1 Ruang Muse): saat sesi agent pertama kali
- * dibuka, rolePrompt-nya dikirim otomatis sebagai pesan pertama
- * lewat DomSelectors.SEND_MESSAGE_JS (lihat maybeSendRolePrompt).
- * Sekali saja per slot — status tersimpan di AccountStore. Kalau
- * kolom ketik / tombol kirim tidak ketemu setelah retry, agent
- * ditandai "butuh cek manual" dan muncul toast, bukan gagal diam-diam.
+ * Role agent (Fase 1 Ruang Muse, Langkah 4: LEWAT DAEMON): saat
+ * dispatch pertama ke slot ini, rolePrompt-nya dikirim sebagai pesan
+ * pertama lewat daemon roomd (DaemonDispatcher.sendRolePromptIfNeeded).
+ * Sekali saja per slot, status tersimpan di AccountStore.
+ * Pengiriman DOM lama (maybeSendRolePrompt) DIMATIKAN Langkah 4.
  *
- * Dispatch room (Fase 3-5): Dispatcher di proses utama mengantre
- * pesan room di RoomStore lalu membangunkan sesi ini lewat Intent
- * (EXTRA_DISPATCH_ID). Sesi ini mengambil antrean (satu dalam satu
- * waktu per slot), menunggu rolePrompt selesai supaya tidak berebut
- * kolom ketik, lalu mengirim lewat DomSelectors.SEND_MESSAGE_JS
- * (lihat maybeSendDispatch). Balasan Muse diambil teks penuhnya
- * (DomSelectors.REPLY_TEXT_JS) dan dimasukkan ke room lewat
- * NotifyBridge — balasan untuk rolePrompt / chat manual TIDAK masuk
- * room. Timeout 2 menit diurus Dispatcher (proses utama).
+ * Dispatch room (Fase 3-5, Langkah 4: LEWAT DAEMON): pesan room
+ * TIDAK LAGI lewat sesi WebView ini. DaemonDispatcher di proses utama
+ * mengirim lewat WebSocket daemon roomd; balasan masuk lewat event
+ * message_done daemon. Fungsi DOM di file ini (maybeSendDispatch,
+ * sendDispatch, fetchAndReportReply, NotifyBridge untuk room)
+ * dijadikan no-op permanen supaya tidak berebut dengan daemon.
+ * WebView ini tinggal untuk login awal + chat manual. Timeout 2 menit
+ * diurus DaemonDispatcher (proses utama).
  *
  * Loading + error (Fase 2): saat halaman dimuat tampil indikator
  * "Memuat muse.ai…" (bukan layar putih kosong); kalau gagal (jaringan
@@ -144,27 +142,20 @@ open class MuseActivity : AppCompatActivity() {
     private val tokenCheckHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var tokenCheckWatchdog: Runnable? = null
 
-    /** Fase 1 Ruang Muse: pengiriman rolePrompt otomatis (sekali, saat
-     * sesi agent pertama kali dibuka). Pola retry mengikuti
-     * requestTokenCheck (v0.25): evaluateJavascript jalan async, jadi
-     * keberadaan fungsi JS dicek dulu lalu diulang sampai 5x tiap
-     * 1,5 detik; kalau kolom ketik / tombol kirim tidak ketemu juga,
-     * agent ditandai "butuh cek manual" (IMPLEMENTATION_SPEC.md 3.8).
-     * rolePromptAttempted = satu siklus percobaan per activity, supaya
-     * onPageFinished berikutnya (navigasi SPA) tidak mengirim ulang. */
+    /** Langkah 4: DIMATIKAN. Dulu (Fase 1) pengiriman rolePrompt
+     * otomatis sekali saat sesi pertama kali dibuka; kini rolePrompt
+     * dikirim lewat daemon (DaemonDispatcher). Field di bawah
+     * dipertahankan supaya onDestroy (batalkan retry) tetap kompilasi,
+     * tapi tidak ada lagi yang mengisinya. */
     private var rolePromptRetryCount = 0
     private var rolePromptAttempted = false
     private val rolePromptHandler = android.os.Handler(android.os.Looper.getMainLooper())
 
-    /** Fase 3 Ruang Muse: pengiriman pesan room ke agent ini
-     * (Dispatcher di proses utama mengantre lewat RoomStore, sesi
-     * ini mengambil + mengirim — lihat maybeSendDispatch).
-     * pageReady = halaman sudah selesai dimuat (bukan halaman login);
-     * dispatch hanya dikirim saat halaman siap, dan sesudah
-     * rolePrompt selesai (terkirim atau gagal — lihat
-     * handleRolePromptResult / markRolePromptFailed).
-     * activeDispatchId = dispatch yang sedang dikirim/ditunggu
-     * balasannya di sesi ini (satu dalam satu waktu per slot). */
+    /** Langkah 4: DIMATIKAN. Dulu (Fase 3) sesi ini mengambil +
+     * mengirim dispatch room lewat DOM; kini dispatch lewat daemon
+     * (DaemonDispatcher) dan sesi ini tidak pernah memegang dispatch.
+     * Field di bawah dipertahankan supaya kode lama tetap kompilasi;
+     * activeDispatchId selalu null. */
     private var pageReady = false
     private var lastPageIsLogin = true
     private var dispatchRetryCount = 0
@@ -255,10 +246,14 @@ open class MuseActivity : AppCompatActivity() {
                     // percobaan akan gagal lalu menandai agent butuh
                     // cek manual padahal yang terjadi hanya belum login.
                     view.evaluateJavascript(DomSelectors.SEND_MESSAGE_JS, null)
-                    if (!onLoginPage) {
-                        maybeSendRolePrompt()
-                        maybeSendDispatch()
-                    }
+                    // Langkah 4: jalur DOM MATI. Pesan room TIDAK LAGI
+                    // dikirim lewat sesi WebView ini (dulu:
+                    // maybeSendRolePrompt() + maybeSendDispatch() di
+                    // sini). Semua pesan room + rolePrompt kini lewat
+                    // daemon roomd (DaemonDispatcher + RoomdClient).
+                    // WebView ini tinggal untuk login awal + chat
+                    // manual. Jangan panggil lagi fungsi DOM di bawah
+                    // dari onPageFinished.
                     // "Cek token" dari dashboard (v0.24, diperkuat
                     // v0.25, alur v0.28): TOKEN_JS mencoba Server
                     // Action dulu (tanpa buka Settings), lalu fallback
@@ -764,13 +759,12 @@ open class MuseActivity : AppCompatActivity() {
      * memicu pengiriman kedua.
      */
     private fun maybeSendRolePrompt() {
-        if (rolePromptAttempted) return
-        val slotId = mySlotId() ?: return
-        val role = AccountStore.getRole(this, slotId) ?: return
-        if (AccountStore.isRolePromptSent(this, slotId)) return
-        rolePromptAttempted = true
-        rolePromptRetryCount = 0
-        sendRolePrompt(slotId, role)
+        // Langkah 4: NO-OP permanen. rolePrompt kini dikirim lewat
+        // daemon (DaemonDispatcher.sendRolePromptIfNeeded), bukan
+        // lewat DOM. Fungsi dipertahankan (tanda tangan sama) supaya
+        // pemanggil lama yang terlewat tetap kompilasi tapi tidak
+        // pernah mengirim apa pun ke sesi ini.
+        return
     }
 
     /**
@@ -868,18 +862,14 @@ open class MuseActivity : AppCompatActivity() {
      * onNewIntent (EXTRA_DISPATCH_ID), dan sesudah rolePrompt selesai.
      */
     private fun maybeSendDispatch() {
-        reconcileActiveDispatch()
-        if (activeDispatchId != null) return
-        if (!pageReady || lastPageIsLogin) return
-        val slotId = mySlotId() ?: return
-        val role = AccountStore.getRole(this, slotId) ?: return
-        if (!AccountStore.isRolePromptSent(this, slotId) &&
-            !AccountStore.isRolePromptFailed(this, slotId)
-        ) return
-        val dispatch = RoomStore.claimNextDispatch(this, slotId) ?: return
-        activeDispatchId = dispatch.id
-        dispatchRetryCount = 0
-        sendDispatch(slotId, dispatch)
+        // Langkah 4: NO-OP permanen. Dispatch room kini dikirim lewat
+        // daemon (DaemonDispatcher.deliverNext), bukan lewat DOM sesi
+        // ini. Fungsi dipertahankan (tanda tangan sama) supaya
+        // pemanggil lama yang terlewat tetap kompilasi tapi tidak
+        // pernah mengambil antrean RoomStore atau mengirim apa pun.
+        // Akibatnya activeDispatchId di sesi ini selalu null dan
+        // fetchAndReportReply tidak pernah jalan (lihat P7).
+        return
     }
 
     /** Bersihkan penanda dispatch aktif kalau record-nya sudah terminal
@@ -994,41 +984,12 @@ open class MuseActivity : AppCompatActivity() {
      * jalan di thread bridge, jadi dibungkus runOnUiThread.
      */
     private fun fetchAndReportReply(slotId: String, snippet: String) {
-        val dispatchId = activeDispatchId ?: return
-        runOnUiThread {
-            if (!::webView.isInitialized) return@runOnUiThread
-            val current = RoomStore.getDispatch(this, dispatchId)
-            if (current?.state != RoomStore.DISPATCH_SENT) {
-                // Sudah gagal/timeout selagi menunggu giliran UI.
-                if (activeDispatchId == dispatchId) activeDispatchId = null
-                return@runOnUiThread
-            }
-            webView.evaluateJavascript(DomSelectors.REPLY_TEXT_JS) { result ->
-                val full = try {
-                    org.json.JSONObject("{\"t\":$result}").optString("t", "")
-                } catch (_: Exception) {
-                    ""
-                }
-                val text = full.ifEmpty { snippet.trim() }
-                if (text.isEmpty()) {
-                    val dispatch = RoomStore.getDispatch(this, dispatchId)
-                    if (dispatch == null) {
-                        if (activeDispatchId == dispatchId) activeDispatchId = null
-                    } else {
-                        failDispatch(slotId, dispatch, "balasan kosong")
-                    }
-                    return@evaluateJavascript
-                }
-                RoomStore.markDispatchReplied(this, dispatchId, text)
-                RoomStore.addMessage(this, slotId, text)
-                val dispatch = RoomStore.getDispatch(this, dispatchId)
-                if (dispatch?.kind == Dispatcher.KIND_TASK && dispatch.taskId != null) {
-                    RoomStore.saveHandoff(this, dispatch.taskId, text)
-                }
-                activeDispatchId = null
-                RoomBus.postReply(this, slotId, dispatchId)
-            }
-        }
+        // Langkah 4: NO-OP permanen. Balasan room datang lewat daemon
+        // (DaemonDispatcher.onMessageDone), bukan dari DOM sesi ini.
+        // Fungsi dipertahankan (tanda tangan sama) supaya pemanggil
+        // lama yang terlewat tetap kompilasi tapi tidak pernah
+        // menulis balasan ke RoomStore.
+        return
     }
 
     /** Slot akun sesi ini (dari class activity-nya). */
@@ -1048,12 +1009,11 @@ open class MuseActivity : AppCompatActivity() {
         if (intent.getBooleanExtra(EXTRA_USAGE, false)) {
             startTokenCheck()
         }
-        // Fase 3: Dispatcher membangunkan sesi ini untuk satu
-        // dispatch (EXTRA_DISPATCH_ID). Halaman mungkin belum siap —
-        // maybeSendDispatch menunggu pageReady + rolePrompt selesai.
-        if (intent.hasExtra(EXTRA_DISPATCH_ID)) {
-            maybeSendDispatch()
-        }
+        // Langkah 4: EXTRA_DISPATCH_ID DIABAIKAN. Dulu Dispatcher
+        // membangunkan sesi ini untuk satu dispatch; kini dispatch
+        // lewat daemon dan sesi ini tidak pernah dibangunkan untuk
+        // pesan room. Intent yang membawa extra ini (mis. dari build
+        // lama) tidak boleh memicu pengiriman apa pun.
     }
 
     override fun onPause() {
@@ -1274,15 +1234,11 @@ open class MuseActivity : AppCompatActivity() {
     private inner class NotifyBridge {
         @JavascriptInterface
         fun onReplyStarted() {
-            // Fase 3: kalau ada dispatch yang menunggu, tandai agent
-            // sedang mengetik (roster + indikator di room).
-            val slotId =
-                AccountRegistry.slots.firstOrNull {
-                    it.activity == this@MuseActivity::class.java
-                }?.id ?: return
-            val dispatchId = activeDispatchId ?: return
-            RoomStore.setDispatchTyping(this@MuseActivity, dispatchId, true)
-            RoomBus.postTyping(this@MuseActivity, slotId, true)
+            // Langkah 4: NO-OP untuk room. Dulu menandai dispatch DOM
+            // sedang mengetik; dispatch kini lewat daemon dan status
+            // mengetik datang dari event delta daemon
+            // (DaemonDispatcher). Chat manual di sesi ini tidak
+            // mengubah status room.
         }
 
         @JavascriptInterface
@@ -1297,14 +1253,12 @@ open class MuseActivity : AppCompatActivity() {
             // kalau user tidak sedang melihat sesi ini.
             DashboardStore.recordReply(this@MuseActivity, slotId, markUnread = !fg)
             BadgeHelper.syncBadge(this@MuseActivity)
-            // Fase 3-5: kalau ada dispatch room yang menunggu balasan,
-            // ambil teks penuhnya dan masukkan ke room (bukan notif).
-            // Jalan walau sesi sedang dibuka — room tetap butuh balasannya.
-            val pendingId = activeDispatchId
-            if (pendingId != null) {
-                RoomStore.setDispatchTyping(this@MuseActivity, pendingId, false)
-                fetchAndReportReply(slotId, snippet)
-            }
+            // Langkah 4: balasan room TIDAK LAGI diambil dari DOM sesi
+            // ini. Balasan datang lewat daemon (event message_done ->
+            // DaemonDispatcher). Blok lama dihapus supaya balasan
+            // chat manual di WebView tidak pernah masuk room sebagai
+            // balasan dispatch. Statistik + notifikasi di bawah tetap
+            // jalan seperti dulu.
             if (fg) return
             // Akun yang dibisukan tetap menghitung statistik tapi
             // tidak memunculkan notifikasi.
@@ -1550,10 +1504,13 @@ open class MuseActivity : AppCompatActivity() {
          * Settings → General/Umum, bukan navigasi URL. */
         const val EXTRA_USAGE = "extra_usage"
         /**
-         * Intent extra dari Dispatcher (Fase 3): sesi ini dibangunkan
-         * untuk mengirim satu dispatch room. Nilainya hanya sinyal
-         * bangun — dispatch-nya sendiri diambil dari RoomStore
-         * (claimNextDispatch), bukan dari extra ini.
+         * TIDAK DIPAKAI lagi sejak Langkah 4. Dulu: Intent extra dari
+         * Dispatcher (Fase 3) untuk membangunkan sesi ini supaya
+         * mengirim satu dispatch room. Kini dispatch lewat daemon
+         * dan sesi ini tidak pernah dibangunkan untuk pesan room.
+         * Konstanta dipertahankan supaya kode lama / Intent basi
+         * tetap kompilasi; nilainya tidak boleh memicu pengiriman
+         * apa pun (lihat onNewIntent, P4).
          */
         const val EXTRA_DISPATCH_ID = "extra_dispatch_id"
         /** JALUR LAMA (v0.23, SUDAH TIDAK DIPAKAI): layar Usage
