@@ -117,13 +117,13 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(14), 0, 0, 0)
         }
         val title = TextView(this).apply {
-            text = "Muse"
+            text = "Ruang Muse"
             textSize = 24f
             setTypeface(null, Typeface.BOLD)
             setTextColor(ContextCompat.getColor(context, R.color.text_primary))
         }
         val subtitle = TextView(this).apply {
-            text = "Multi-Account · v${BuildConfig.VERSION_NAME}"
+            text = "Roomchat · v${BuildConfig.VERSION_NAME}"
             textSize = 13f
             setTextColor(ContextCompat.getColor(context, R.color.text_secondary))
         }
@@ -693,6 +693,32 @@ class MainActivity : AppCompatActivity() {
             LinearLayout.LayoutParams.WRAP_CONTENT,
         ).apply { topMargin = dp(8) }
         listLayout.addView(checkUpdateButton, checkUpdateParams)
+
+        // Tombol buka Room (Fase 2): masuk ke layar roomchat
+        // (RoomActivity) — roster agent, riwayat pesan, dan jalan
+        // masuk ke sesi tiap agent. Dispatch/balasan otomatis
+        // belum ada (Fase 3); room di Fase 2 hanya menampilkan +
+        // menyimpan pesan.
+        val roomButton = Button(this).apply {
+            text = "Buka Ruang Muse"
+            isAllCaps = false
+            textSize = 16f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            background = ContextCompat.getDrawable(context, R.drawable.bg_add_button)
+            setPadding(0, dp(16), 0, dp(16))
+            setOnClickListener {
+                val intent = Intent(this@MainActivity, RoomActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                }
+                startActivity(intent)
+            }
+        }
+        val roomParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+        ).apply { topMargin = dp(8) }
+        listLayout.addView(roomButton, roomParams)
 
         // Footer
         val footer = TextView(this).apply {
