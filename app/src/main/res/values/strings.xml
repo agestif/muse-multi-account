@@ -1,4 +1,44 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Ruang Muse</string>
+    <string name="quota_title">Kuota akun</string>
+    <string name="quota_weekly_remaining">Sisa mingguan: %1$d dari %2$d</string>
+    <string name="quota_extra_remaining">Extra: %1$d</string>
+    <string name="quota_reset">Reset: %1$s</string>
+    <string name="quota_unread">Belum terbaca</string>
+    <string name="quota_stale">Diperbarui %1$s lalu</string>
+    <string name="quota_best_account">Akun dengan sisa kuota tertinggi</string>
+    <string name="quota_all_weekly_spent_title">Semua kuota mingguan habis</string>
+    <string name="quota_all_weekly_spent_msg">Semua akun sudah memakai kuota mingguannya. Pakai saldo extra? Saldo extra bisa berbayar.</string>
+    <string name="quota_use_extra">Pakai extra</string>
+    <string name="quota_cancel">Batal</string>
+    <string name="quota_smart_switch">Pindah ke akun kuota terbanyak</string>
+    <string name="switcher_title">Pindah akun</string>
+    <string name="switcher_active">Aktif</string>
+    <string name="switcher_unread">%1$d belum dibaca</string>
+    <string name="cookie_import_title">Impor cookie</string>
+    <string name="cookie_import_hint">Tempel isi cookies.txt, JSON, atau header Cookie di sini</string>
+    <string name="cookie_import_pick_account">Pilih akun tujuan</string>
+    <string name="cookie_import_empty">Tidak ada cookie yang dikenali</string>
+    <string name="cookie_import_done">Cookie diterapkan, sesi dimuat ulang</string>
+    <string name="cookie_import_failed">Impor gagal, periksa formatnya</string>
+    <string name="lock_title">Kunci dengan sidik jari</string>
+    <string name="lock_prompt">Buka kunci untuk melihat akun</string>
+    <string name="lock_failed">Gagal membuka kunci</string>
+    <string name="revoke_one_title">Cabut sesi akun ini</string>
+    <string name="revoke_one_msg">Sesi %1$s akan dicabut. Kamu harus login ulang di akun ini.</string>
+    <string name="revoke_all_title">Cabut SEMUA sesi</string>
+    <string name="revoke_all_msg">Semua sesi semua akun akan dicabut. Kamu harus login ulang di semua akun.</string>
+    <string name="revoke_done">Sesi dicabut</string>
+    <string name="revoke_confirm">Cabut sesi</string>
+    <string name="backup_export">Ekspor data akun</string>
+    <string name="backup_import">Impor data akun</string>
+    <string name="backup_done">Data akun diekspor</string>
+    <string name="backup_failed">Gagal memproses data akun</string>
+    <string name="backup_import_done">Data akun diimpor</string>
+    <string name="relogin">Login ulang</string>
+    <string name="search_hint">Cari akun</string>
+    <string name="card_disk_usage">Penyimpanan: %1$s</string>
+    <string name="card_last_used">Terakhir dipakai: %1$s</string>
+    <string name="quota_reading">Membaca kuota</string>
 </resources>
