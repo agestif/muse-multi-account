@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- fullBackupContent untuk API kurang dari 31 (dipakai bila
+     dataExtractionRules tidak berlaku). Isi sepadan dengan
+     data_extraction_rules.xml. Catatan yang sama berlaku:
+     manifest memakai allowBackup="false", jadi file ini adalah
+     pertahanan berlapis + dokumentasi niat. Metadata akun
+     (DashboardStore, AccountStore) BOLEH ikut backup; secret
+     dan sesi TIDAK BOLEH ikut backup. -->
+<full-backup-content>
+    <!-- Metadata akun (bukan secret): niat backup. -->
+    <include domain="sharedpref" path="muse_dashboard" />
+    <include domain="sharedpref" path="muse_accounts" />
+    <!-- Secret: token roomd (SharedPreferences plain, sedang
+         dimigrasi ke SecureTokenStore) dan keyset Tink. -->
+    <exclude domain="sharedpref" path="muse_roomd" />
+    <exclude domain="sharedpref" path="keyset_prefs" />
+    <exclude domain="sharedpref" path="__androidx_security_crypto_encrypted_file_pref__" />
+    <!-- DataStore terenkripsi (SecureStore): nama file diputuskan
+         builder SecureStore, jadi dikecualikan per direktori. -->
+    <exclude domain="file" path="datastore" />
+    <!-- Direktori WebView per akun: cookie + localStorage +
+         IndexedDB tiap sesi. Suffix = nama proses setelah ":"
+         (MuseApplication.kt), 10 slot di AccountRegistry.kt. -->
+    <exclude domain="root" path="app_webview" />
+    <exclude domain="root" path="app_webview_acc_dhy" />
+    <exclude domain="root" path="app_webview_acc_elio" />
+    <exclude domain="root" path="app_webview_acc_myon" />
+    <exclude domain="root" path="app_webview_acc_04" />
+    <exclude domain="root" path="app_webview_acc_05" />
+    <exclude domain="root" path="app_webview_acc_06" />
+    <exclude domain="root" path="app_webview_acc_07" />
+    <exclude domain="root" path="app_webview_acc_08" />
+    <exclude domain="root" path="app_webview_acc_09" />
+    <exclude domain="root" path="app_webview_acc_10" />
+</full-backup-content>
