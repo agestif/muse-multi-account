@@ -17,7 +17,7 @@ android {
     namespace = "com.masdien.musemulti"
     compileSdk = 35
 
-    // BuildConfig (dipakai UpdateChecker + banner: VERSION_NAME) —
+    // BuildConfig (dipakai UpdateChecker + banner: VERSION_NAME),
     // AGP 8+ tidak men-generate-nya secara default.
     buildFeatures {
         buildConfig = true
@@ -28,13 +28,13 @@ android {
         // API 28 = batas bawah WebView.setDataDirectorySuffix().
         minSdk = 28
         targetSdk = 35
-        versionCode = 29
-        versionName = "0.29"
+        versionCode = 30
+        versionName = "0.30"
     }
 
     signingConfigs {
         release {
-            // storeFile di-resolve dari ROOT project — keystore.properties
+            // storeFile di-resolve dari ROOT project, keystore.properties
             // + release.keystore ditulis workflow di root repo, bukan di app/.
             storeFile = keystoreProperties["storeFile"] ? rootProject.file(keystoreProperties["storeFile"]) : null
             storePassword = keystoreProperties["storePassword"]
@@ -69,4 +69,19 @@ dependencies {
     implementation("androidx.activity:activity:1.9.0")
     // Langkah 4: klien WebSocket daemon roomd (RoomdClient.kt).
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    // Fase 0+1: Material 3 (AccountSwitcher bottom sheet).
+    implementation("com.google.android.material:material:1.14.0")
+    // Fase 0+1: DataStore 1.3.0 + Tink (SecureStore, pengganti
+    // penyimpanan terenkripsi lama yang deprecated Juli 2025).
+    implementation("androidx.datastore:datastore-preferences:1.3.0")
+    implementation("androidx.datastore:datastore:1.3.0")
+    implementation("androidx.datastore:datastore-tink:1.3.0")
+    // Fase 0+1: Tink Android, selaras dengan Tink 1.20.0 transitif
+    // dari datastore-tink 1.3.0 (datastore-tink-jvm 1.3.0).
+    implementation("com.google.crypto.tink:tink-android:1.20.0")
+    // Fase 0+1: BiometricPrompt (AppLock).
+    implementation("androidx.biometric:biometric:1.4.0")
+    // Fase 0+1: WebKit 1.18.0 stabil (bridge berlapis MuseActivity:
+    // addDocumentStartJavaScript + addWebMessageListener).
+    implementation("androidx.webkit:webkit:1.18.0")
 }
