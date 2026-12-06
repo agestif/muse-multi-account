@@ -4,7 +4,7 @@ import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.core.DataStoreFactory
 import androidx.datastore.preferences.core.Preferences
-import androidx.datastore.preferences.core.PreferencesSerializer
+import androidx.datastore.preferences.core.PreferencesFileSerializer
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStoreFile
@@ -109,7 +109,11 @@ object SecureStore {
                 .keysetHandle
             val aead = keysetHandle.getPrimitive(Aead::class.java)
             DataStoreFactory.create(
-                serializer = AeadSerializer(aead, PreferencesSerializer),
+                // PreferencesFileSerializer (bukan PreferencesSerializer):
+                // AeadSerializer membungkus Serializer<T> berbasis stream,
+                // sementara PreferencesSerializer di 1.3.0 adalah
+                // OkioSerializer<Preferences> dan BUKAN Serializer<Preferences>.
+                serializer = AeadSerializer(aead, PreferencesFileSerializer),
                 produceFile = { appContext.preferencesDataStoreFile(DATASTORE_NAME) },
             )
         }
