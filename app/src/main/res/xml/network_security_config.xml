@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- B7: larang semua cleartext. Sebelum file ini, keamanan
+     bergantung pada default platform (targetSdk 35 sudah
+     mematikan cleartext); sekarang keputusannya eksplisit
+     di kode, bukan di default. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+</network-security-config>
