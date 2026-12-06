@@ -1,4 +1,11 @@
 plugins {
     id("com.android.application") version "8.5.2" apply false
-    id("org.jetbrains.kotlin.android") version "2.0.20" apply false
+    // Dipin ke 2.2.20: datastore 1.3.0 mendeklarasikan kotlin-stdlib
+    // 2.2.20, jadi artefaknya membawa metadata Kotlin 2.2.0 yang tidak
+    // bisa dibaca compiler 2.0.20 (run 37 merah di compileDebugKotlin).
+    // Tabel resmi Kotlin: KGP 2.2.20 didukung penuh dengan Gradle
+    // 7.6.3-8.14 dan AGP 7.3.1-8.11.1. Proyek ini Gradle 8.14.3 dan
+    // AGP 8.5.2, keduanya masuk rentang, jadi AGP dan compileSdk
+    // tidak perlu ikut naik.
+    id("org.jetbrains.kotlin.android") version "2.2.20" apply false
 }
