@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Auto Backup / device-to-device transfer (API 31+).
+     Catatan: manifest memakai allowBackup="false", jadi aturan ini
+     adalah pertahanan berlapis + dokumentasi niat. Bila Adna kelak
+     memutuskan metadata boleh ikut Auto Backup, yang diubah adalah
+     flag allowBackup, bukan isi file ini.
+     Niat: metadata akun BOLEH ikut backup (DashboardStore,
+     AccountStore). Secret dan sesi TIDAK BOLEH ikut backup. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <!-- Metadata akun (bukan secret): niat backup. -->
+        <include domain="sharedpref" path="muse_dashboard" />
+        <include domain="sharedpref" path="muse_accounts" />
+        <!-- Secret: token roomd (SharedPreferences plain, sedang
+             dimigrasi ke SecureTokenStore) dan keyset Tink. -->
+        <exclude domain="sharedpref" path="muse_roomd" />
+        <exclude domain="sharedpref" path="keyset_prefs" />
+        <exclude domain="sharedpref" path="__androidx_security_crypto_encrypted_file_pref__" />
+        <!-- DataStore terenkripsi (SecureStore): nama file diputuskan
+             builder SecureStore, jadi dikecualikan per direktori. -->
+        <exclude domain="file" path="datastore" />
+        <!-- Direktori WebView per akun: cookie + localStorage +
+             IndexedDB tiap sesi. Suffix = nama proses setelah ":"
+             (MuseApplication.kt), 10 slot di AccountRegistry.kt. -->
+        <exclude domain="root" path="app_webview" />
+        <exclude domain="root" path="app_webview_acc_dhy" />
+        <exclude domain="root" path="app_webview_acc_elio" />
+        <exclude domain="root" path="app_webview_acc_myon" />
+        <exclude domain="root" path="app_webview_acc_04" />
+        <exclude domain="root" path="app_webview_acc_05" />
+        <exclude domain="root" path="app_webview_acc_06" />
+        <exclude domain="root" path="app_webview_acc_07" />
+        <exclude domain="root" path="app_webview_acc_08" />
+        <exclude domain="root" path="app_webview_acc_09" />
+        <exclude domain="root" path="app_webview_acc_10" />
+    </cloud-backup>
+    <device-transfer>
+        <!-- Isi sepadan dengan cloud-backup: device-to-device
+             transfer TIDAK dimatikan oleh allowBackup="false"
+             sejak API 31, jadi bagian ini yang mematikannya
+             untuk secret dan sesi. -->
+        <include domain="sharedpref" path="muse_dashboard" />
+        <include domain="sharedpref" path="muse_accounts" />
+        <exclude domain="sharedpref" path="muse_roomd" />
+        <exclude domain="sharedpref" path="keyset_prefs" />
+        <exclude domain="sharedpref" path="__androidx_security_crypto_encrypted_file_pref__" />
+        <exclude domain="file" path="datastore" />
+        <exclude domain="root" path="app_webview" />
+        <exclude domain="root" path="app_webview_acc_dhy" />
+        <exclude domain="root" path="app_webview_acc_elio" />
+        <exclude domain="root" path="app_webview_acc_myon" />
+        <exclude domain="root" path="app_webview_acc_04" />
+        <exclude domain="root" path="app_webview_acc_05" />
+        <exclude domain="root" path="app_webview_acc_06" />
+        <exclude domain="root" path="app_webview_acc_07" />
+        <exclude domain="root" path="app_webview_acc_08" />
+        <exclude domain="root" path="app_webview_acc_09" />
+        <exclude domain="root" path="app_webview_acc_10" />
+    </device-transfer>
+</data-extraction-rules>
